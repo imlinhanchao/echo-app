@@ -418,13 +418,14 @@ void main() {
         delay: (_) async {},
       );
 
-      // 1. 初始加载内置规则（包含 tstrs 与 douban 双源）
+      // 1. 初始加载内置规则（包含 douban 与 tstrs 双源，且豆瓣优先默认）
       final initial = await repo.loadActiveConfig();
       expect(initial.origin, DiscoverConfigOrigin.bundled);
       expect(initial.config.enabledSources.map((s) => s.id), [
-        'tstrs',
         'douban',
+        'tstrs',
       ]);
+      expect(initial.config.resolveDefaultSource()?.id, 'douban');
 
       // 2. 拉取合法远程规则后切换为远程 JSON 源
       final updateOk = await repo.refreshRemoteConfig();
@@ -602,16 +603,29 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // 默认展示 SaltyLeo 首页荐书
-      expect(find.text('1984：当我们再无秘密可言'), findsOneWidget);
+      // 默认展示豆瓣读书，且豆瓣标签排在 SaltyLeo 之前
+      expect(find.text('落在我身上的雨'), findsOneWidget);
       expect(find.byKey(const Key('discover_source_chip_douban')), findsOneWidget);
+      expect(find.byKey(const Key('discover_source_chip_tstrs')), findsOneWidget);
+      expect(
+        tester
+            .getTopLeft(find.byKey(const Key('discover_source_chip_douban')))
+            .dx,
+        lessThan(
+          tester
+              .getTopLeft(find.byKey(const Key('discover_source_chip_tstrs')))
+              .dx,
+        ),
+      );
 
-      // 切换至豆瓣读书
+      // 切换至 SaltyLeo 的书架
+      await tester.tap(find.byKey(const Key('discover_source_chip_tstrs')));
+      await tester.pumpAndSettle();
+      expect(find.text('1984：当我们再无秘密可言'), findsOneWidget);
+
+      // 切回豆瓣读书并切换畅销图书榜（JSON 模式）
       await tester.tap(find.byKey(const Key('discover_source_chip_douban')));
       await tester.pumpAndSettle();
-      expect(find.text('落在我身上的雨'), findsOneWidget);
-
-      // 切换豆瓣畅销图书榜（JSON 模式）
       await tester.tap(find.byKey(const Key('discover_feed_chip_bestseller')));
       await tester.pumpAndSettle();
       expect(find.text('活着'), findsOneWidget);
@@ -727,7 +741,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('内置默认规则'), findsOneWidget);
-      expect(find.text('v2026.11.26.4'), findsOneWidget);
+      expect(find.text('v2026.12.01.1'), findsOneWidget);
     });
 
     testWidgets(
@@ -878,16 +892,23 @@ void main() {
       },
     );
 
-    test('assets/discover-rules.json 与内置兜底规则完全一致且通过校验', () {
+    test('assets/discover-rules.json 与 docs/discover-rules.json、内置兜底规则完全一致且通过校验', () {
       final assetFile = File('assets/discover-rules.json').existsSync()
           ? File('assets/discover-rules.json')
           : File('echo-app/assets/discover-rules.json');
+      final docsFile = File('docs/discover-rules.json').existsSync()
+          ? File('docs/discover-rules.json')
+          : File('echo-app/docs/discover-rules.json');
       final assetRaw = assetFile.readAsStringSync();
+      final docsRaw = docsFile.readAsStringSync();
       expect(jsonDecode(assetRaw), jsonDecode(kBundledDiscoverRulesJson));
+      expect(jsonDecode(docsRaw), jsonDecode(assetRaw));
 
       final parsed = DiscoverRulesConfig.fromJsonString(assetRaw);
       expect(validateDiscoverRulesConfig(parsed), isNull);
-      expect(parsed.configVersion, '2026.11.26.4');
+      expect(parsed.configVersion, '2026.12.01.1');
+      expect(parsed.defaultSourceId, 'douban');
+      expect(parsed.enabledSources.map((s) => s.id), ['douban', 'tstrs']);
       expect(
         parsed.sourceById('douban')?.effectiveImageHeaders['User-Agent'],
         isNotEmpty,
@@ -1370,7 +1391,10 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // 打开 SaltyLeo 图书详情并校验基础统计信息条、简介与适合/不适合动态区块
+        // 默认进入豆瓣读书，先切换至 SaltyLeo 检验基础统计信息条、简介与适合/不适合动态区块
+        await tester.tap(find.byKey(const Key('discover_source_chip_tstrs')));
+        await tester.pumpAndSettle();
+
         await tester.tap(find.byKey(const Key('discover_book_card_0')));
         await tester.pumpAndSettle();
 
@@ -1470,6 +1494,40 @@ void main() {
 
         final discoverAdapter = _RawRouterAdapter((options) {
           final url = options.uri.toString();
+          if (url == 'https://book.douban.com/chart') {
+            return (
+              status: 200,
+              body: '''
+<html><body>
+<li class="media clearfix">
+  <a href="https://book.douban.com/subject/38461487/">
+    <img class="subject-cover" src="https://img3.doubanio.com/view/subject/s/public/s1.jpg"/>
+  </a>
+  <h2><a href="https://book.douban.com/subject/38461487/">落在我身上的雨</a></h2>
+  <p class="subject-abstract color-gray">陆庆屹 / 2026-8 / 新星出版社</p>
+  <p class="subject-rating"><span class="font-small">9.1</span></p>
+</li>
+</body></html>
+''',
+              headers: null,
+            );
+          }
+          if (url == 'https://book.douban.com/subject/38461487/') {
+            return (
+              status: 200,
+              body: '''
+<html><body>
+<div id="info">
+  <span class="pl">ISBN:</span> 9787572624421<br/>
+</div>
+<div class="indent" id="link-report">
+  <div class="intro"><p>豆瓣热门图书简介。</p></div>
+</div>
+</body></html>
+''',
+              headers: null,
+            );
+          }
           if (url == 'https://tstrs.me/') {
             return (status: 200, body: _tstrsHomeHtml, headers: null);
           }
@@ -1682,6 +1740,235 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('discover_section')), findsOneWidget);
+      },
+    );
+
+    test(
+      'DiscoverRepository 优先使用更高版本的内置规则且后台刷新不回退官方旧版规则',
+      () async {
+        final staleRemoteJson = jsonEncode(<String, dynamic>{
+          'schema_version': 1,
+          'config_version': '2026.11.26.4',
+          'config_ttl_hours': 24,
+          'default_source_id': 'tstrs',
+          'sources': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'id': 'tstrs',
+              'name': 'SaltyLeo 的书架',
+              'enabled': true,
+              'mode': 'html',
+              'base_url': 'https://tstrs.me',
+              'feeds': <Map<String, dynamic>>[
+                <String, dynamic>{
+                  'id': 'home',
+                  'title': '大家都在看',
+                  'kind': 'books',
+                  'url': '/',
+                  'items_selector': '#home-trending a.book-hcard',
+                  'fields': <String, dynamic>{
+                    'title': <String, dynamic>{'selector': '.book-hcard-title'},
+                  },
+                },
+              ],
+            },
+            <String, dynamic>{
+              'id': 'douban',
+              'name': '豆瓣读书',
+              'enabled': true,
+              'mode': 'html',
+              'base_url': 'https://book.douban.com',
+              'feeds': <Map<String, dynamic>>[
+                <String, dynamic>{
+                  'id': 'chart',
+                  'title': '热门图书榜',
+                  'kind': 'books',
+                  'url': '/chart',
+                  'items_selector': 'li.media.clearfix',
+                  'fields': <String, dynamic>{
+                    'title': <String, dynamic>{'selector': 'h2 a'},
+                  },
+                },
+              ],
+            },
+          ],
+        });
+
+        final configStore = MemoryDiscoverConfigStore(
+          StoredRemoteDiscoverRules(
+            rawJson: staleRemoteJson,
+            remoteUrl: DiscoverConfigDefaults.defaultRemoteUrl,
+            fetchedAt: DateTime.utc(2026, 11, 28, 8, 0),
+          ),
+        );
+        final cacheStore = MemoryDiscoverCacheStore();
+        final adapter = _RawRouterAdapter((options) {
+          if (options.uri.toString() ==
+              DiscoverConfigDefaults.defaultRemoteUrl) {
+            return (status: 200, body: staleRemoteJson, headers: null);
+          }
+          return (status: 404, body: '', headers: null);
+        });
+
+        final repo = DiscoverRepository(
+          dio: Dio()..httpClientAdapter = adapter,
+          configStore: configStore,
+          cacheStore: cacheStore,
+          readStandaloneConfig: () => const StandaloneConfig(
+            discoverConfigUrl: DiscoverConfigDefaults.defaultRemoteUrl,
+          ),
+          now: () => DateTime.utc(2026, 12, 1, 12, 0),
+          delay: (_) async {},
+        );
+
+        final active = await repo.loadActiveConfig();
+        expect(active.origin, DiscoverConfigOrigin.bundled);
+        expect(active.config.configVersion, '2026.12.01.1');
+        expect(active.config.defaultSourceId, 'douban');
+        expect(active.config.enabledSources.map((s) => s.id), [
+          'douban',
+          'tstrs',
+        ]);
+
+        final bgUpdated = await repo.maybeRefreshRemoteConfigInBackground();
+        expect(bgUpdated, isNull);
+
+        final afterBg = await repo.loadActiveConfig();
+        expect(afterBg.origin, DiscoverConfigOrigin.bundled);
+        expect(afterBg.config.defaultSourceId, 'douban');
+      },
+    );
+
+    testWidgets(
+      '360x800 SearchPage 向下滚动时搜索框置顶并绘制不透明背景且支持展开筛选',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final adapter = _RawRouterAdapter((options) {
+          return (
+            status: 200,
+            body: jsonEncode(<String, dynamic>{
+              'books': <Map<String, dynamic>>[
+                for (var i = 0; i < 20; i++)
+                  <String, dynamic>{
+                    'title': '置顶测试图书 ${i + 1}',
+                    'author': '作者 ${i + 1} · 2026',
+                    'summary': '用于撑开发现页列表滚动高度的书籍简介内容。',
+                  },
+              ],
+            }),
+            headers: null,
+          );
+        });
+
+        final cfgStorage = MemoryStandaloneConfigStorage(
+          const StandaloneConfig(ebookApiBaseUrl: 'http://127.0.0.1:8091'),
+        );
+        StandaloneConfigStore.setForTest(
+          const StandaloneConfig(ebookApiBaseUrl: 'http://127.0.0.1:8091'),
+          storage: cfgStorage,
+        );
+
+        final configStore = MemoryDiscoverConfigStore(
+          StoredRemoteDiscoverRules(
+            rawJson: jsonEncode(<String, dynamic>{
+              'schema_version': DiscoverConfigDefaults.supportedSchemaVersion,
+              'config_version': '2026.12.01.1',
+              'default_source_id': 'douban',
+              'sources': <Map<String, dynamic>>[
+                <String, dynamic>{
+                  'id': 'douban',
+                  'name': '豆瓣读书',
+                  'enabled': true,
+                  'mode': 'json',
+                  'base_url': 'https://douban.example.com',
+                  'feeds': <Map<String, dynamic>>[
+                    <String, dynamic>{
+                      'id': 'chart',
+                      'title': '热门图书榜',
+                      'kind': 'books',
+                      'url': '/chart.json',
+                      'items_path': 'books',
+                      'fields': <String, dynamic>{
+                        'title': <String, dynamic>{'path': 'title'},
+                        'author': <String, dynamic>{'path': 'author'},
+                        'summary': <String, dynamic>{'path': 'summary'},
+                      },
+                    },
+                  ],
+                },
+              ],
+            }),
+            remoteUrl: 'https://rules.example.com/rules.json',
+            fetchedAt: DateTime.utc(2026, 12, 1),
+          ),
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              standaloneConfigStorageProvider.overrideWithValue(cfgStorage),
+              echoApiProvider.overrideWithValue(
+                EchoApi(
+                  baseUri: Uri.parse('http://127.0.0.1:8091'),
+                  tokenStore: MemoryTokenStore(),
+                ),
+              ),
+              audioEngineProvider.overrideWithValue(FakeAudioEngine()),
+              progressStoreProvider.overrideWithValue(MemoryProgressStore()),
+              search_ctrl.searchControllerProvider.overrideWith(
+                (ref) => search_ctrl.SearchController(
+                  ref.watch(echoApiProvider),
+                  historyStore: search_ctrl.MemorySearchHistoryStore(
+                    const <String>['一地鸡毛', '三体'],
+                  ),
+                ),
+              ),
+              discoverConfigStoreProvider.overrideWithValue(configStore),
+              discoverCacheStoreProvider.overrideWithValue(
+                MemoryDiscoverCacheStore(),
+              ),
+              discoverDioProvider.overrideWithValue(
+                Dio()..httpClientAdapter = adapter,
+              ),
+            ],
+            child: MaterialApp(
+              theme: buildEchoTheme(Brightness.dark, darkTokens),
+              home: const Scaffold(body: SearchPage()),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('search_title')), findsOneWidget);
+        expect(find.byKey(const Key('search_field')), findsOneWidget);
+
+        await tester.drag(
+          find.byKey(const Key('search_scroll_view')),
+          const Offset(0, -400),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('search_title')), findsNothing);
+        expect(find.byKey(const Key('search_field')), findsOneWidget);
+
+        final searchFieldTop = tester
+            .getTopLeft(find.byKey(const Key('search_field')))
+            .dy;
+        expect(searchFieldTop, greaterThanOrEqualTo(0));
+        expect(searchFieldTop, lessThanOrEqualTo(16));
+
+        final headerBox = tester.widget<DecoratedBox>(
+          find.byKey(const Key('search_pinned_header')),
+        );
+        final headerDeco = headerBox.decoration as BoxDecoration;
+        expect(headerDeco.color?.a, closeTo(1.0, 0.01));
+
+        await tester.tap(find.byKey(const Key('search_field')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('search_epub_filter')), findsOneWidget);
+        expect(tester.takeException(), isNull);
       },
     );
   });

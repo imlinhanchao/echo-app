@@ -1,9 +1,252 @@
 {
   "schema_version": 1,
-  "config_version": "2026.11.26.4",
+  "config_version": "2026.12.01.1",
   "config_ttl_hours": 24,
-  "default_source_id": "tstrs",
+  "default_source_id": "douban",
   "sources": [
+    {
+      "id": "douban",
+      "name": "豆瓣读书",
+      "description": "豆瓣热门图书榜、新书速递、Top 250 与畅销榜",
+      "enabled": true,
+      "mode": "html",
+      "base_url": "https://book.douban.com",
+      "cache_ttl_hours": 12,
+      "min_request_interval_ms": 1500,
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8"
+      },
+      "image_headers": {
+        "Referer": "https://book.douban.com/",
+        "User-Agent": "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+      },
+      "feeds": [
+        {
+          "id": "chart",
+          "title": "热门图书榜",
+          "kind": "books",
+          "url": "/chart",
+          "items_selector": "li.media.clearfix",
+          "fields": {
+            "title": { "selector": "h2 a" },
+            "meta": { "selector": "p.subject-abstract" },
+            "score": {
+              "selector": "p.subject-rating span.font-small",
+              "regex": "[0-9]+(?:\\.[0-9]+)?"
+            },
+            "cover": {
+              "selector": "img.subject-cover",
+              "attr": "src",
+              "replace_pattern": "/view/subject/s/",
+              "replace_with": "/view/subject/l/",
+              "resolve_url": true
+            },
+            "url": {
+              "selector": "h2 a",
+              "attr": "href",
+              "resolve_url": true
+            }
+          },
+          "extra_fields": [
+            {
+              "key": "tags",
+              "label": "榜单标签",
+              "style": "tags",
+              "rule": {
+                "selector": ".subject-tags .tag",
+                "all": true,
+                "max_items": 6
+              }
+            }
+          ]
+        },
+        {
+          "id": "latest",
+          "title": "新书速递",
+          "kind": "books",
+          "url": "/latest",
+          "items_selector": "li.media.clearfix",
+          "fields": {
+            "title": { "selector": "h2 a" },
+            "meta": { "selector": "p.subject-abstract" },
+            "score": {
+              "selector": "p.subject-rating span.font-small",
+              "regex": "[0-9]+(?:\\.[0-9]+)?"
+            },
+            "cover": {
+              "selector": "img.subject-cover",
+              "attr": "src",
+              "replace_pattern": "/view/subject/s/",
+              "replace_with": "/view/subject/l/",
+              "resolve_url": true
+            },
+            "url": {
+              "selector": "h2 a",
+              "attr": "href",
+              "resolve_url": true
+            }
+          },
+          "extra_fields": [
+            {
+              "key": "tags",
+              "label": "榜单标签",
+              "style": "tags",
+              "rule": {
+                "selector": ".subject-tags .tag",
+                "all": true,
+                "max_items": 6
+              }
+            }
+          ]
+        },
+        {
+          "id": "top250",
+          "title": "豆瓣 Top 250",
+          "kind": "books",
+          "url": "/top250?start={offset}",
+          "page_size": 25,
+          "items_selector": "tr.item",
+          "fields": {
+            "title": {
+              "selector": ".pl2 a",
+              "attr": "title"
+            },
+            "meta": { "selector": "p.pl" },
+            "score": {
+              "selector": ".rating_nums",
+              "regex": "[0-9]+(?:\\.[0-9]+)?"
+            },
+            "note": { "selector": "p.quote span.inq" },
+            "cover": {
+              "selector": "a.nbg img",
+              "attr": "src",
+              "replace_pattern": "/view/subject/s/",
+              "replace_with": "/view/subject/l/",
+              "resolve_url": true
+            },
+            "url": {
+              "selector": ".pl2 a",
+              "attr": "href",
+              "resolve_url": true
+            }
+          },
+          "extra_fields": [
+            {
+              "key": "editorial_quote",
+              "label": "编辑荐语",
+              "style": "quote",
+              "rule": {
+                "selector": "p.quote span.inq"
+              }
+            }
+          ]
+        },
+        {
+          "id": "bestseller",
+          "title": "畅销图书榜",
+          "kind": "books",
+          "mode": "json",
+          "url": "https://m.douban.com/rexxar/api/v2/subject_collection/book_bestseller/items?start={offset}&count={limit}",
+          "page_size": 20,
+          "headers": {
+            "User-Agent": "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+            "Referer": "https://m.douban.com/book/",
+            "Accept": "application/json, text/plain, */*"
+          },
+          "items_path": "subject_collection_items",
+          "fields": {
+            "title": { "path": "title" },
+            "author": { "path": "author" },
+            "publisher": { "path": "press" },
+            "year": { "path": "year" },
+            "meta": { "path": "info" },
+            "summary": {
+              "paths": ["description", "cards.0.content"]
+            },
+            "score": { "path": "rating.value" },
+            "cover": {
+              "paths": ["cover.url", "cover_url", "pic.normal"],
+              "resolve_url": true
+            },
+            "url": {
+              "path": "url",
+              "replace_pattern": "https?://www\\.douban\\.com/doubanapp/dispatch/book/",
+              "replace_with": "https://book.douban.com/subject/",
+              "resolve_url": true
+            }
+          },
+          "extra_fields": [
+            {
+              "key": "tags",
+              "label": "标签",
+              "style": "tags",
+              "rule": {
+                "path": "tags",
+                "all": true,
+                "max_items": 6
+              }
+            }
+          ]
+        }
+      ],
+      "book_detail": {
+        "mode": "html",
+        "fields": {
+          "summary": {
+            "selectors": ["#link-report .all.hidden .intro", "#link-report .intro"],
+            "preserve_paragraphs": true,
+            "strip_suffix": "(展开全部)"
+          },
+          "pages": {
+            "selector": "#info",
+            "regex": "页数\\s*[:：]\\s*([0-9]+)",
+            "regex_group": 1
+          },
+          "word_count": {
+            "selector": "#info",
+            "regex": "字数\\s*[:：]\\s*([^\\s/]+)",
+            "regex_group": 1
+          },
+          "isbn": {
+            "selector": "#info",
+            "regex": "ISBN\\s*[:：]\\s*([0-9Xx-]{10,17})",
+            "regex_group": 1
+          },
+          "cover": {
+            "selector": "#mainpic img",
+            "attr": "src",
+            "replace_pattern": "/view/subject/s/",
+            "replace_with": "/view/subject/l/",
+            "resolve_url": true
+          }
+        },
+        "extra_fields": [
+          {
+            "key": "hot_comments",
+            "label": "热门短评",
+            "style": "list",
+            "rule": {
+              "selector": ".comment-content .short",
+              "all": true,
+              "max_items": 3
+            }
+          },
+          {
+            "key": "author_intro",
+            "label": "作者简介",
+            "style": "text",
+            "rule": {
+              "after_heading": "作者简介",
+              "selectors": [".all.hidden .intro", ".intro"],
+              "preserve_paragraphs": true,
+              "strip_suffix": "(展开全部)"
+            }
+          }
+        ]
+      }
+    },
     {
       "id": "tstrs",
       "name": "SaltyLeo 的书架",
@@ -258,249 +501,6 @@
               "selector": ".book-tags a",
               "all": true,
               "max_items": 8
-            }
-          }
-        ]
-      }
-    },
-    {
-      "id": "douban",
-      "name": "豆瓣读书",
-      "description": "豆瓣热门图书榜、新书速递、Top 250 与畅销榜",
-      "enabled": true,
-      "mode": "html",
-      "base_url": "https://book.douban.com",
-      "cache_ttl_hours": 12,
-      "min_request_interval_ms": 1500,
-      "headers": {
-        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8"
-      },
-      "image_headers": {
-        "Referer": "https://book.douban.com/",
-        "User-Agent": "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
-      },
-      "feeds": [
-        {
-          "id": "chart",
-          "title": "热门图书榜",
-          "kind": "books",
-          "url": "/chart",
-          "items_selector": "li.media.clearfix",
-          "fields": {
-            "title": { "selector": "h2 a" },
-            "meta": { "selector": "p.subject-abstract" },
-            "score": {
-              "selector": "p.subject-rating span.font-small",
-              "regex": "[0-9]+(?:\\.[0-9]+)?"
-            },
-            "cover": {
-              "selector": "img.subject-cover",
-              "attr": "src",
-              "replace_pattern": "/view/subject/s/",
-              "replace_with": "/view/subject/l/",
-              "resolve_url": true
-            },
-            "url": {
-              "selector": "h2 a",
-              "attr": "href",
-              "resolve_url": true
-            }
-          },
-          "extra_fields": [
-            {
-              "key": "tags",
-              "label": "榜单标签",
-              "style": "tags",
-              "rule": {
-                "selector": ".subject-tags .tag",
-                "all": true,
-                "max_items": 6
-              }
-            }
-          ]
-        },
-        {
-          "id": "latest",
-          "title": "新书速递",
-          "kind": "books",
-          "url": "/latest",
-          "items_selector": "li.media.clearfix",
-          "fields": {
-            "title": { "selector": "h2 a" },
-            "meta": { "selector": "p.subject-abstract" },
-            "score": {
-              "selector": "p.subject-rating span.font-small",
-              "regex": "[0-9]+(?:\\.[0-9]+)?"
-            },
-            "cover": {
-              "selector": "img.subject-cover",
-              "attr": "src",
-              "replace_pattern": "/view/subject/s/",
-              "replace_with": "/view/subject/l/",
-              "resolve_url": true
-            },
-            "url": {
-              "selector": "h2 a",
-              "attr": "href",
-              "resolve_url": true
-            }
-          },
-          "extra_fields": [
-            {
-              "key": "tags",
-              "label": "榜单标签",
-              "style": "tags",
-              "rule": {
-                "selector": ".subject-tags .tag",
-                "all": true,
-                "max_items": 6
-              }
-            }
-          ]
-        },
-        {
-          "id": "top250",
-          "title": "豆瓣 Top 250",
-          "kind": "books",
-          "url": "/top250?start={offset}",
-          "page_size": 25,
-          "items_selector": "tr.item",
-          "fields": {
-            "title": {
-              "selector": ".pl2 a",
-              "attr": "title"
-            },
-            "meta": { "selector": "p.pl" },
-            "score": {
-              "selector": ".rating_nums",
-              "regex": "[0-9]+(?:\\.[0-9]+)?"
-            },
-            "note": { "selector": "p.quote span.inq" },
-            "cover": {
-              "selector": "a.nbg img",
-              "attr": "src",
-              "replace_pattern": "/view/subject/s/",
-              "replace_with": "/view/subject/l/",
-              "resolve_url": true
-            },
-            "url": {
-              "selector": ".pl2 a",
-              "attr": "href",
-              "resolve_url": true
-            }
-          },
-          "extra_fields": [
-            {
-              "key": "editorial_quote",
-              "label": "编辑荐语",
-              "style": "quote",
-              "rule": {
-                "selector": "p.quote span.inq"
-              }
-            }
-          ]
-        },
-        {
-          "id": "bestseller",
-          "title": "畅销图书榜",
-          "kind": "books",
-          "mode": "json",
-          "url": "https://m.douban.com/rexxar/api/v2/subject_collection/book_bestseller/items?start={offset}&count={limit}",
-          "page_size": 20,
-          "headers": {
-            "User-Agent": "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
-            "Referer": "https://m.douban.com/book/",
-            "Accept": "application/json, text/plain, */*"
-          },
-          "items_path": "subject_collection_items",
-          "fields": {
-            "title": { "path": "title" },
-            "author": { "path": "author" },
-            "publisher": { "path": "press" },
-            "year": { "path": "year" },
-            "meta": { "path": "info" },
-            "summary": {
-              "paths": ["description", "cards.0.content"]
-            },
-            "score": { "path": "rating.value" },
-            "cover": {
-              "paths": ["cover.url", "cover_url", "pic.normal"],
-              "resolve_url": true
-            },
-            "url": {
-              "path": "url",
-              "replace_pattern": "https?://www\\.douban\\.com/doubanapp/dispatch/book/",
-              "replace_with": "https://book.douban.com/subject/",
-              "resolve_url": true
-            }
-          },
-          "extra_fields": [
-            {
-              "key": "tags",
-              "label": "标签",
-              "style": "tags",
-              "rule": {
-                "path": "tags",
-                "all": true,
-                "max_items": 6
-              }
-            }
-          ]
-        }
-      ],
-      "book_detail": {
-        "mode": "html",
-        "fields": {
-          "summary": {
-            "selectors": ["#link-report .all.hidden .intro", "#link-report .intro"],
-            "preserve_paragraphs": true,
-            "strip_suffix": "(展开全部)"
-          },
-          "pages": {
-            "selector": "#info",
-            "regex": "页数\\s*[:：]\\s*([0-9]+)",
-            "regex_group": 1
-          },
-          "word_count": {
-            "selector": "#info",
-            "regex": "字数\\s*[:：]\\s*([^\\s/]+)",
-            "regex_group": 1
-          },
-          "isbn": {
-            "selector": "#info",
-            "regex": "ISBN\\s*[:：]\\s*([0-9Xx-]{10,17})",
-            "regex_group": 1
-          },
-          "cover": {
-            "selector": "#mainpic img",
-            "attr": "src",
-            "replace_pattern": "/view/subject/s/",
-            "replace_with": "/view/subject/l/",
-            "resolve_url": true
-          }
-        },
-        "extra_fields": [
-          {
-            "key": "hot_comments",
-            "label": "热门短评",
-            "style": "list",
-            "rule": {
-              "selector": ".comment-content .short",
-              "all": true,
-              "max_items": 3
-            }
-          },
-          {
-            "key": "author_intro",
-            "label": "作者简介",
-            "style": "text",
-            "rule": {
-              "after_heading": "作者简介",
-              "selectors": [".all.hidden .intro", ".intro"],
-              "preserve_paragraphs": true,
-              "strip_suffix": "(展开全部)"
             }
           }
         ]

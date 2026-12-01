@@ -56,12 +56,23 @@ class DiscoverRepository {
   DateTime? _lastBackgroundConfigCheckAt;
 
   /// 读取当前生效的规则配置：优先本地缓存的远程配置，其次内置默认规则。
+  /// 若默认官方远程地址的本地缓存版本低于随包内置规则版本，则优先使用更新的内置规则。
   Future<DiscoverConfigSnapshot> loadActiveConfig() async {
     final stored = await _configStore.read();
     if (stored != null && stored.rawJson.trim().isNotEmpty) {
       try {
         final parsed = DiscoverRulesConfig.fromJsonString(stored.rawJson);
         if (validateDiscoverRulesConfig(parsed) == null) {
+          if (isDefaultDiscoverRemoteUrl(stored.remoteUrl)) {
+            final bundled = await _loadBundledSnapshot();
+            if (compareDiscoverConfigVersion(
+                  bundled.config.configVersion,
+                  parsed.configVersion,
+                ) >
+                0) {
+              return bundled;
+            }
+          }
           return DiscoverConfigSnapshot(
             config: parsed,
             origin: DiscoverConfigOrigin.remoteCache,
@@ -124,7 +135,10 @@ class DiscoverRepository {
 
     _lastBackgroundConfigCheckAt = now;
     try {
-      final res = await refreshRemoteConfig(overrideUrl: remoteUrl);
+      final res = await refreshRemoteConfig(
+        overrideUrl: remoteUrl,
+        allowDowngrade: false,
+      );
       return res.updated ? res.snapshot : null;
     } catch (_) {
       return null;
@@ -134,6 +148,7 @@ class DiscoverRepository {
   /// 从远程 URL 拉取规则配置并校验；校验失败时绝不覆盖既有配置。
   Future<DiscoverConfigUpdateResult> refreshRemoteConfig({
     String? overrideUrl,
+    bool allowDowngrade = true,
   }) async {
     final targetUrl = (overrideUrl ?? _readStandaloneConfig().discoverConfigUrl)
         .trim();
@@ -171,6 +186,19 @@ class DiscoverRepository {
         if (validationErr != null) {
           lastError = '规则校验失败：$validationErr';
           continue;
+        }
+        if (!allowDowngrade &&
+            isDefaultDiscoverRemoteUrl(targetUrl) &&
+            compareDiscoverConfigVersion(
+                  parsed.configVersion,
+                  currentSnapshot.config.configVersion,
+                ) <
+                0) {
+          return DiscoverConfigUpdateResult(
+            updated: false,
+            message: '当前内置规则已是更新版本',
+            snapshot: currentSnapshot,
+          );
         }
 
         final now = _now();

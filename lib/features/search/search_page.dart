@@ -27,19 +27,41 @@ class SearchPage extends ConsumerStatefulWidget {
 class _SearchPageState extends ConsumerState<SearchPage> {
   final _controller = TextEditingController();
   final _searchFocusNode = FocusNode();
+  final _scrollController = ScrollController();
+  final _headerKey = GlobalKey();
+  final _pinProgress = ValueNotifier<double>(0.0);
 
   @override
   void initState() {
     super.initState();
     _searchFocusNode.addListener(_onSearchFocusChanged);
+    _scrollController.addListener(_onScroll);
   }
 
   void _onSearchFocusChanged() {
     if (mounted) setState(() {});
   }
 
+  void _onScroll() {
+    if (!_scrollController.hasClients) return;
+    final headerHeight = _headerKey.currentContext?.size?.height ?? 44.0;
+    const fadeSpan = 12.0;
+    final start = (headerHeight - fadeSpan).clamp(0.0, double.infinity);
+    final next = ((_scrollController.offset - start) / fadeSpan).clamp(
+      0.0,
+      1.0,
+    );
+    if ((next - _pinProgress.value).abs() > 0.005) {
+      _pinProgress.value = next;
+    }
+  }
+
   @override
   void dispose() {
+    _scrollController
+      ..removeListener(_onScroll)
+      ..dispose();
+    _pinProgress.dispose();
     _searchFocusNode
       ..removeListener(_onSearchFocusChanged)
       ..dispose();
@@ -113,15 +135,25 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             _controller.text.isNotEmpty ||
             controller.filters.activeCount > 0);
 
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final pinnedBg = isDark
+        ? Color.lerp(tokens.surfaceElevated, tokens.surfaceBase, 0.35)!
+        : tokens.surfaceBase;
+    final hairline = echoHairlineColor(context, darkAlpha: 0.08);
+
     return CustomScrollView(
+      key: const Key('search_scroll_view'),
+      controller: _scrollController,
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       slivers: [
         SliverToBoxAdapter(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(
+            key: _headerKey,
+            padding: EdgeInsets.fromLTRB(
               EchoMetrics.pagePadding,
               EchoMetrics.space1,
               EchoMetrics.pagePadding,
-              EchoMetrics.space1,
+              searchAvailable ? 2.0 : EchoMetrics.space1,
             ),
             child: Row(
               children: [
@@ -294,167 +326,187 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             ),
           )
         else ...[
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(
-                EchoMetrics.pagePadding,
-                0,
-                EchoMetrics.pagePadding,
-                EchoMetrics.space1,
+          PinnedHeaderSliver(
+            child: ValueListenableBuilder<double>(
+              valueListenable: _pinProgress,
+              builder: (context, progress, child) => DecoratedBox(
+                key: const Key('search_pinned_header'),
+                decoration: BoxDecoration(
+                  color: pinnedBg.withValues(alpha: progress),
+                  border: Border(
+                    bottom: BorderSide(
+                      color: hairline.withValues(alpha: hairline.a * progress),
+                      width: 0.6,
+                    ),
+                  ),
+                ),
+                child: child,
               ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          key: const Key('search_field'),
-                          controller: _controller,
-                          focusNode: _searchFocusNode,
-                          textInputAction: TextInputAction.search,
-                          onSubmitted: (_) => _submit(),
-                          decoration: InputDecoration(
-                            hintText: activeSource != null
-                                ? '搜索书名、作者（${activeSource.name}）'
-                                : '搜索书名、作者',
-                            isDense: true,
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 10,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  EchoMetrics.pagePadding,
+                  6,
+                  EchoMetrics.pagePadding,
+                  EchoMetrics.space1,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            key: const Key('search_field'),
+                            controller: _controller,
+                            focusNode: _searchFocusNode,
+                            textInputAction: TextInputAction.search,
+                            onSubmitted: (_) => _submit(),
+                            decoration: InputDecoration(
+                              hintText: activeSource != null
+                                  ? '搜索书名、作者（${activeSource.name}）'
+                                  : '搜索书名、作者',
+                              isDense: true,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 10,
+                              ),
+                              prefixIcon: const Icon(
+                                Icons.search_rounded,
+                                size: 19,
+                              ),
+                              prefixIconConstraints: const BoxConstraints(
+                                minWidth: 40,
+                                minHeight: 40,
+                              ),
+                              suffixIconConstraints: const BoxConstraints(
+                                minWidth: 40,
+                                minHeight: 40,
+                              ),
+                              suffixIcon:
+                                  ValueListenableBuilder<TextEditingValue>(
+                                    valueListenable: _controller,
+                                    builder: (context, value, _) {
+                                      if (value.text.isEmpty) {
+                                        return IconButton(
+                                          icon: const Icon(
+                                            Icons.arrow_forward_rounded,
+                                            size: 18,
+                                          ),
+                                          onPressed: _submit,
+                                        );
+                                      }
+                                      return Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          IconButton(
+                                            key: const Key(
+                                              'search_clear_button',
+                                            ),
+                                            tooltip: '清空搜索',
+                                            icon: const Icon(
+                                              Icons.close_rounded,
+                                              size: 17,
+                                            ),
+                                            onPressed: () {
+                                              _controller.clear();
+                                              setState(() {});
+                                            },
+                                          ),
+                                          IconButton(
+                                            icon: const Icon(
+                                              Icons.arrow_forward_rounded,
+                                              size: 18,
+                                            ),
+                                            onPressed: _submit,
+                                          ),
+                                        ],
+                                      );
+                                    },
+                                  ),
                             ),
-                            prefixIcon: const Icon(
-                              Icons.search_rounded,
-                              size: 19,
+                          ),
+                        ),
+                        if (!showSearchFilters && supportsAnyFilter) ...[
+                          const SizedBox(width: EchoMetrics.space1),
+                          _InlineFilterButton(
+                            key: const Key('search_filter_button'),
+                            activeCount: controller.filters.activeCount,
+                            onTap: () => showSearchFiltersSheet(
+                              context,
+                              controller,
+                              triggerSearch: false,
+                              filterCapabilities: filterCaps,
                             ),
-                            prefixIconConstraints: const BoxConstraints(
-                              minWidth: 40,
-                              minHeight: 40,
-                            ),
-                            suffixIconConstraints: const BoxConstraints(
-                              minWidth: 40,
-                              minHeight: 40,
-                            ),
-                            suffixIcon: ValueListenableBuilder<TextEditingValue>(
-                              valueListenable: _controller,
-                              builder: (context, value, _) {
-                                if (value.text.isEmpty) {
-                                  return IconButton(
-                                    icon: const Icon(
-                                      Icons.arrow_forward_rounded,
-                                      size: 18,
-                                    ),
-                                    onPressed: _submit,
-                                  );
-                                }
-                                return Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    IconButton(
-                                      key: const Key('search_clear_button'),
-                                      tooltip: '清空搜索',
-                                      icon: const Icon(
-                                        Icons.close_rounded,
-                                        size: 17,
-                                      ),
-                                      onPressed: () {
-                                        _controller.clear();
+                          ),
+                        ],
+                      ],
+                    ),
+                    AnimatedSize(
+                      duration: disableAnimations
+                          ? Duration.zero
+                          : EchoMetrics.motionFast,
+                      curve: EchoMetrics.easeEnter,
+                      alignment: Alignment.topCenter,
+                      child: showSearchFilters
+                          ? Padding(
+                              padding: const EdgeInsets.only(
+                                top: EchoMetrics.space1,
+                              ),
+                              child: Row(
+                                children: [
+                                  if (supportsExtensions) ...[
+                                    FilterChip(
+                                      key: const Key('search_epub_filter'),
+                                      visualDensity: VisualDensity.compact,
+                                      label: const Text('仅 EPUB'),
+                                      selected: epubOnly,
+                                      onSelected: (v) {
+                                        controller.setFilters(
+                                          controller.filters.copyWith(
+                                            extensions: v
+                                                ? const ['EPUB']
+                                                : const [],
+                                          ),
+                                          triggerSearch: false,
+                                        );
                                         setState(() {});
                                       },
                                     ),
-                                    IconButton(
-                                      icon: const Icon(
-                                        Icons.arrow_forward_rounded,
-                                        size: 18,
-                                      ),
-                                      onPressed: _submit,
-                                    ),
+                                    const SizedBox(width: EchoMetrics.space1),
                                   ],
-                                );
-                              },
-                            ),
-                          ),
-                        ),
-                      ),
-                      if (!showSearchFilters && supportsAnyFilter) ...[
-                        const SizedBox(width: EchoMetrics.space1),
-                        _InlineFilterButton(
-                          key: const Key('search_filter_button'),
-                          activeCount: controller.filters.activeCount,
-                          onTap: () => showSearchFiltersSheet(
-                            context,
-                            controller,
-                            triggerSearch: false,
-                            filterCapabilities: filterCaps,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                  AnimatedSize(
-                    duration: disableAnimations
-                        ? Duration.zero
-                        : EchoMetrics.motionFast,
-                    curve: EchoMetrics.easeEnter,
-                    alignment: Alignment.topCenter,
-                    child: showSearchFilters
-                        ? Padding(
-                            padding: const EdgeInsets.only(
-                              top: EchoMetrics.space1,
-                            ),
-                            child: Row(
-                              children: [
-                                if (supportsExtensions) ...[
-                                  FilterChip(
-                                    key: const Key('search_epub_filter'),
-                                    visualDensity: VisualDensity.compact,
-                                    label: const Text('仅 EPUB'),
-                                    selected: epubOnly,
-                                    onSelected: (v) {
-                                      controller.setFilters(
-                                        controller.filters.copyWith(
-                                          extensions: v
-                                              ? const ['EPUB']
-                                              : const [],
-                                        ),
+                                  if (supportsAnyFilter)
+                                    ActionChip(
+                                      key: const Key('search_filter_button'),
+                                      visualDensity: VisualDensity.compact,
+                                      avatar: Icon(
+                                        Icons.tune_rounded,
+                                        size: 16,
+                                        color:
+                                            controller.filters.activeCount > 0
+                                            ? tokens.primary
+                                            : tokens.textSecondary,
+                                      ),
+                                      label: Text(
+                                        controller.filters.activeCount == 0
+                                            ? '筛选'
+                                            : '筛选 ${controller.filters.activeCount}',
+                                      ),
+                                      onPressed: () => showSearchFiltersSheet(
+                                        context,
+                                        controller,
                                         triggerSearch: false,
-                                      );
-                                      setState(() {});
-                                    },
-                                  ),
-                                  const SizedBox(width: EchoMetrics.space1),
+                                        filterCapabilities: filterCaps,
+                                      ),
+                                    ),
                                 ],
-                                if (supportsAnyFilter)
-                                  ActionChip(
-                                    key: const Key('search_filter_button'),
-                                    visualDensity: VisualDensity.compact,
-                                    avatar: Icon(
-                                      Icons.tune_rounded,
-                                      size: 16,
-                                      color: controller.filters.activeCount > 0
-                                          ? tokens.primary
-                                          : tokens.textSecondary,
-                                    ),
-                                    label: Text(
-                                      controller.filters.activeCount == 0
-                                          ? '筛选'
-                                          : '筛选 ${controller.filters.activeCount}',
-                                    ),
-                                    onPressed: () => showSearchFiltersSheet(
-                                      context,
-                                      controller,
-                                      triggerSearch: false,
-                                      filterCapabilities: filterCaps,
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          )
-                        : const SizedBox.shrink(),
-                  ),
-                ],
+                              ),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
