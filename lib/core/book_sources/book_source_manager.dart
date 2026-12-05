@@ -1028,6 +1028,9 @@ class BookSourceManager extends StateNotifier<BookSourcesState> {
           if (s.definition.feeds.isNotEmpty) {
             return !s.requiresAuthForSearch || s.hasCredentials;
           }
+          if (s.id == 'zlib') {
+            return !s.requiresAuthForSearch || s.hasCredentials;
+          }
           if (s.driver == BookSourceDriverType.ebookApi &&
               s.effectiveDomains.isNotEmpty &&
               (s.definition.ebookApi?.remoteProvider ?? 'zlib').trim() ==
@@ -1037,6 +1040,43 @@ class BookSourceManager extends StateNotifier<BookSourcesState> {
           return false;
         })
         .toList(growable: false);
+  }
+
+  /// 判断指定书源是否支持「以书荐书 / 相似图书推荐」。
+  bool supportsSimilarBooks(String providerId) {
+    final target = state.sourceById(providerId);
+    if (target == null || !target.isEnabled) return false;
+    if (target.definition.similar != null || target.id == 'zlib') {
+      return true;
+    }
+    if (target.driver == BookSourceDriverType.ebookApi &&
+        target.effectiveDomains.isNotEmpty &&
+        (target.definition.ebookApi?.remoteProvider ?? 'zlib').trim() ==
+            'zlib') {
+      return true;
+    }
+    return false;
+  }
+
+  /// 获取基于某本书的相似推荐列表（Z-Recommended）。
+  Future<List<SearchBook>> getSimilarBooks({
+    required String providerId,
+    required String ref,
+  }) async {
+    await ensureLoaded();
+    final target = state.sourceById(providerId);
+    if (target == null || !target.isEnabled) {
+      throw const ApiException(
+        code: 'PROVIDER_NOT_FOUND',
+        message: '未找到或未启用该书源',
+      );
+    }
+    try {
+      final books = await _driverFor(target).getSimilarBooks(target, ref);
+      return books.map(_toSearchBook).toList(growable: false);
+    } on BookSourceException catch (e) {
+      throw _toApiException(e);
+    }
   }
 
   /// 获取指定书源的推荐榜单（如 Z-Recommended / Most Popular）。

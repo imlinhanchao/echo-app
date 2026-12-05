@@ -1874,6 +1874,7 @@ class BookSourceDefinition {
     this.opds,
     this.ebookApi,
     this.feeds = const <BookSourceFeedConfig>[],
+    this.similar,
   });
 
   factory BookSourceDefinition.fromJson(
@@ -1906,6 +1907,7 @@ class BookSourceDefinition {
     final dlRaw = json['download'];
     final opdsRaw = json['opds'];
     final ebookApiRaw = json['ebook_api'];
+    final similarRaw = json['similar'];
     final feedsRaw = json['feeds'];
     final parsedFeeds = feedsRaw is List
         ? feedsRaw
@@ -1964,6 +1966,11 @@ class BookSourceDefinition {
             )
           : null,
       feeds: List<BookSourceFeedConfig>.unmodifiable(parsedFeeds),
+      similar: similarRaw is Map
+          ? BookSourceSearchRequestConfig.fromJson(
+              similarRaw.cast<String, dynamic>(),
+            )
+          : null,
     );
   }
 
@@ -1988,6 +1995,7 @@ class BookSourceDefinition {
   final BookSourceOpdsConfig? opds;
   final BookSourceEbookApiConfig? ebookApi;
   final List<BookSourceFeedConfig> feeds;
+  final BookSourceSearchRequestConfig? similar;
 
   Map<String, String> get effectiveImageHeaders {
     final out = <String, String>{...imageHeaders};
@@ -2025,6 +2033,7 @@ class BookSourceDefinition {
     if (search != null) 'search': search!.toJson(),
     if (feeds.isNotEmpty)
       'feeds': feeds.map((f) => f.toJson()).toList(growable: false),
+    if (similar != null) 'similar': similar!.toJson(),
     if (detail != null && detail!.isConfigured) 'detail': detail!.toJson(),
     if (download != null) 'download': download!.toJson(),
     if (opds != null) 'opds': opds!.toJson(),

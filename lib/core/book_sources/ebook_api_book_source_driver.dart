@@ -90,6 +90,24 @@ class EbookApiBookSourceDriver implements BookSourceDriver {
     }
   }
 
+  @override
+  Future<List<BookSourceSearchBook>> getSimilarBooks(
+    ResolvedBookSource source,
+    String ref,
+  ) async {
+    final client = _clientFor(source);
+    try {
+      final res = await client.getSimilarBooks(
+        providerId: _remoteProvider(source),
+        ref: ref,
+        credentialToken: _providerToken(source),
+      );
+      return _mapSearchPage(source, res).books;
+    } on ApiException catch (e) {
+      throw _mapApiException(e);
+    }
+  }
+
   BookSourceSearchPage _mapSearchPage(
     ResolvedBookSource source,
     SearchPageInfo res,

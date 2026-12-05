@@ -34,6 +34,17 @@ class OpdsBookSourceDriver implements BookSourceDriver {
   }
 
   @override
+  Future<List<BookSourceSearchBook>> getSimilarBooks(
+    ResolvedBookSource source,
+    String ref,
+  ) {
+    throw const BookSourceException(
+      code: 'UNSUPPORTED',
+      message: 'OPDS 书源暂不支持相似图书推荐',
+    );
+  }
+
+  @override
   Future<BookSourceSearchPage> search(
     ResolvedBookSource source,
     BookSourceSearchRequest request,

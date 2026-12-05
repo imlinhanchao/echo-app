@@ -89,6 +89,29 @@ class RuleBookSourceDriver implements BookSourceDriver {
         break;
       }
     }
+    if (feedCfg == null && source.id == 'zlib') {
+      if (normalizedId == 'recommended') {
+        feedCfg = const BookSourceFeedConfig(
+          id: 'recommended',
+          title: 'Z-Recommended',
+          authRequired: true,
+          request: BookSourceSearchRequestConfig(
+            method: 'GET',
+            path: '/eapi/user/book/recommended',
+          ),
+        );
+      } else if (normalizedId == 'most-popular') {
+        feedCfg = const BookSourceFeedConfig(
+          id: 'most-popular',
+          title: 'Most Popular',
+          authRequired: true,
+          request: BookSourceSearchRequestConfig(
+            method: 'GET',
+            path: '/eapi/book/most-popular',
+          ),
+        );
+      }
+    }
     if (feedCfg == null) {
       throw BookSourceException(
         code: 'UNSUPPORTED',
@@ -127,6 +150,51 @@ class RuleBookSourceDriver implements BookSourceDriver {
     );
   }
 
+  @override
+  Future<List<BookSourceSearchBook>> getSimilarBooks(
+    ResolvedBookSource source,
+    String ref,
+  ) async {
+    final similarCfg =
+        source.definition.similar ??
+        (source.id == 'zlib'
+            ? const BookSourceSearchRequestConfig(
+                method: 'GET',
+                path: '/eapi/book/{{book.ref_parts.0}}/{{book.ref_parts.1}}/similar',
+              )
+            : null);
+    if (similarCfg == null) {
+      throw BookSourceException(
+        code: 'UNSUPPORTED',
+        message: '书源「${source.name}」不支持相似图书推荐',
+      );
+    }
+    final responseCfg = source.definition.search?.response;
+    if (responseCfg == null) {
+      throw BookSourceException(
+        code: 'UNSUPPORTED',
+        message: '书源「${source.name}」缺少响应解析规则',
+      );
+    }
+    final sep = source.definition.download?.refSeparator ?? ':';
+    final refParts = ref.trim().split(sep);
+    final res = await _executePagedBookList(
+      source: source,
+      requestCfg: similarCfg,
+      responseCfg: responseCfg,
+      filtersCfg: const BookSourceFiltersConfig(),
+      request: const BookSourceSearchRequest(query: '', page: 1, limit: 20),
+      query: '',
+      page: 1,
+      pageSize: 20,
+      cursorKey: '${source.id}|similar|${ref.trim()}',
+      injectAuth: source.hasCredentials,
+      ref: ref.trim(),
+      refParts: refParts,
+    );
+    return res.books;
+  }
+
   Future<BookSourceSearchPage> _executePagedBookList({
     required ResolvedBookSource source,
     required BookSourceSearchRequestConfig requestCfg,
@@ -138,6 +206,8 @@ class RuleBookSourceDriver implements BookSourceDriver {
     required int pageSize,
     required String cursorKey,
     required bool injectAuth,
+    String ref = '',
+    List<String> refParts = const <String>[],
   }) async {
     final offset = (page - 1) * pageSize;
 
@@ -167,6 +237,8 @@ class RuleBookSourceDriver implements BookSourceDriver {
           page: page,
           limit: pageSize,
           offset: offset,
+          ref: ref,
+          refParts: refParts,
         );
         final queryPairs = <MapEntry<String, String>>[];
         for (final entry in requestCfg.query.entries) {

@@ -49,6 +49,16 @@ abstract class BookSourceDriver {
       message: '该书源不支持推荐榜单',
     );
   }
+
+  Future<List<BookSourceSearchBook>> getSimilarBooks(
+    ResolvedBookSource source,
+    String ref,
+  ) {
+    throw const BookSourceException(
+      code: 'UNSUPPORTED',
+      message: '该书源不支持相似图书推荐',
+    );
+  }
 }
 
 /// Shared streaming download, retry, stall protection, and filename hygiene

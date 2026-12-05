@@ -1035,6 +1035,36 @@ void main() {
 
     test('RuleBookSourceDriver & EbookApiBookSourceDriver fetchFeed 支持 Z-Recommended', () async {
       final adapter = _ScriptedHttpAdapter((req) async {
+        if (req.options.uri.path == '/eapi/book/116889307/1ac629/similar') {
+          return _jsonReply(<String, dynamic>{
+            'success': 1,
+            'books': <Map<String, dynamic>>[
+              <String, dynamic>{
+                'id': 64921264,
+                'hash': 'f0d805',
+                'title': 'City of Night Birds',
+                'author': 'Juhea Kim',
+                'extension': 'epub',
+              },
+            ],
+          });
+        }
+        if (req.options.uri.path == '/v1/providers/zlib/books/116889307%3A1ac629/similar') {
+          return _jsonReply(<String, dynamic>{
+            'provider': 'zlib',
+            'ref': '116889307:1ac629',
+            'books': <Map<String, dynamic>>[
+              <String, dynamic>{
+                'provider': 'zlib',
+                'ref': '64921264:f0d805',
+                'title': 'City of Night Birds API',
+                'authors': <String>['Juhea Kim'],
+              },
+            ],
+            'page': 1,
+            'total_pages': 1,
+          });
+        }
         if (req.options.uri.path == '/eapi/user/book/recommended') {
           expect(req.options.headers['remix-userid'], '42');
           expect(req.options.headers['remix-userkey'], 'secret-k');
@@ -1161,6 +1191,16 @@ void main() {
       expect(apiFeed.books, hasLength(1));
       expect(apiFeed.books.single.title, 'Z-Recommended API Book');
       expect(apiFeed.books.single.provider, 'eapi_zlib');
+
+      // 3. getSimilarBooks (/eapi/book/{id}/{hash}/similar)
+      final ruleSimilar = await ruleDriver.getSimilarBooks(zlibRuleSrc, '116889307:1ac629');
+      expect(ruleSimilar, hasLength(1));
+      expect(ruleSimilar.single.ref, '64921264:f0d805');
+      expect(ruleSimilar.single.title, 'City of Night Birds');
+
+      final apiSimilar = await apiDriver.getSimilarBooks(eapiSrc, '116889307:1ac629');
+      expect(apiSimilar, hasLength(1));
+      expect(apiSimilar.single.title, 'City of Night Birds API');
     });
   });
 }
