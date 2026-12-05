@@ -300,11 +300,13 @@ class DiscoverRepository {
           message: parsed.configVersion.isNotEmpty
               ? '已更新规则 v${parsed.configVersion}（共 ${parsed.enabledSources.length} 个荐书源）'
               : '规则更新成功',
-          snapshot: DiscoverConfigSnapshot(
-            config: parsed,
-            origin: DiscoverConfigOrigin.remoteCache,
-            fetchedAt: now,
-            remoteUrl: targetUrl,
+          snapshot: _mergeBookSourceFeeds(
+            DiscoverConfigSnapshot(
+              config: parsed,
+              origin: DiscoverConfigOrigin.remoteCache,
+              fetchedAt: now,
+              remoteUrl: targetUrl,
+            ),
           ),
         );
       } on FormatException catch (e) {
@@ -327,7 +329,7 @@ class DiscoverRepository {
   Future<DiscoverConfigSnapshot> resetToBundledConfig() async {
     await _configStore.clear();
     await _cacheStore.clear();
-    return _loadBundledSnapshot();
+    return _mergeBookSourceFeeds(await _loadBundledSnapshot());
   }
 
   /// 加载指定荐书源的某个频道（默认命中未过期缓存；失败时自动回退过期旧缓存）。
