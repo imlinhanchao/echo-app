@@ -6,12 +6,48 @@ import android.content.Intent
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.view.WindowManager
 import com.ryanheise.audioservice.AudioServiceActivity
 import com.ryanheise.audioservice.EchoAudioServiceBridge
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.Executors
+
+private object PlaybackCpuWakeLock {
+    private const val LOCK_TAG = "echo:live_tts_cpu_wakelock"
+    private const val LOCK_TIMEOUT_MS = 15 * 60 * 1000L
+
+    @Volatile
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    fun acquire(context: Context) {
+        synchronized(this) {
+            try {
+                if (wakeLock == null) {
+                    val pm = context.applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                    wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, LOCK_TAG)?.apply {
+                        setReferenceCounted(false)
+                    }
+                }
+                // 每次调用刷新 15 分钟滚动超时，既保活长时后台合成又避免异常退出后漏电。
+                wakeLock?.acquire(LOCK_TIMEOUT_MS)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun release() {
+        synchronized(this) {
+            try {
+                if (wakeLock?.isHeld == true) {
+                    wakeLock?.release()
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+}
 
 class MainActivity : AudioServiceActivity() {
     private val encoderExecutor = Executors.newSingleThreadExecutor()
@@ -104,22 +140,32 @@ class MainActivity : AudioServiceActivity() {
             flutterEngine.dartExecutor.binaryMessenger,
             "org.hancel.echo/wakelock"
         ).setMethodCallHandler { call, result ->
-            if (call.method == "setKeepScreenOn") {
-                val enabled = call.argument<Boolean>("enabled") ?: false
-                mainHandler.post {
-                    try {
-                        if (enabled) {
-                            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                        } else {
-                            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            when (call.method) {
+                "setKeepScreenOn" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    mainHandler.post {
+                        try {
+                            if (enabled) {
+                                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                            } else {
+                                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                            }
+                            result.success(null)
+                        } catch (e: Exception) {
+                            result.error("WAKELOCK_FAILED", e.message, null)
                         }
-                        result.success(null)
-                    } catch (e: Exception) {
-                        result.error("WAKELOCK_FAILED", e.message, null)
                     }
                 }
-            } else {
-                result.notImplemented()
+                "setCpuWakeLock" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    if (enabled) {
+                        PlaybackCpuWakeLock.acquire(applicationContext)
+                    } else {
+                        PlaybackCpuWakeLock.release()
+                    }
+                    result.success(null)
+                }
+                else -> result.notImplemented()
             }
         }
 
@@ -248,6 +294,9 @@ class MainActivity : AudioServiceActivity() {
     override fun onDestroy() {
         encoderExecutor.shutdown()
         recorderExecutor.shutdown()
+        if (isFinishing) {
+            PlaybackCpuWakeLock.release()
+        }
         if (::voiceRecorderBridge.isInitialized) {
             voiceRecorderBridge.dispose()
         }

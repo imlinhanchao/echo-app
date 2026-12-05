@@ -167,6 +167,7 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
   String? _lastAutoPagedCue;
   int _lastSyncedLiveChapter = -1;
   int _lastSyncedLiveSentence = -1;
+  bool _liveSyncScheduled = false;
 
   late final ScreenKeepAliveService _screenKeepAlive;
 
@@ -2890,9 +2891,14 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
       if (prev?.sentenceIndex != next.sentenceIndex ||
           prev?.chapterIndex != next.chapterIndex ||
           prev?.currentCueText != next.currentCueText) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          _syncPageWithLiveState(next);
-        });
+        if (!_liveSyncScheduled) {
+          _liveSyncScheduled = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            _liveSyncScheduled = false;
+            if (!mounted) return;
+            _syncPageWithLiveState(ref.read(liveTtsPlayerProvider));
+          });
+        }
       }
     });
 

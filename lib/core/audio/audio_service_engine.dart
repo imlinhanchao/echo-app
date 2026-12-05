@@ -7,7 +7,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 
-import 'chunked_player_controller.dart' show AudioEngine, LockScreenControls;
+import 'chunked_player_controller.dart'
+    show AudioEngine, LockScreenControls, QueueAudioEngine;
 
 /// 播放器适配器抽象：把 [AudioPlayer] 的事件流与控制接口暴露给 [EchoAudioHandler]，
 /// 便于在单元测试中注入假播放器直接验证耳机按键暂停与恢复行为。
@@ -17,22 +18,28 @@ abstract class EchoPlayerAdapter {
   Stream<Duration> get positionStream;
   Stream<ProcessingState> get processingStateStream;
   Stream<double> get speedStream;
+  Stream<int?> get currentIndexStream;
 
   bool get playing;
   ProcessingState get processingState;
   Duration get position;
   Duration get bufferedPosition;
   double get speed;
+  int? get currentIndex;
+  int get queueLength;
 
   Future<Duration?> setAudioSource(
     AudioSource source, {
     Duration? initialPosition,
+    int? initialIndex,
   });
+
+  Future<void> appendAudioSource(AudioSource source);
 
   Future<void> play();
   Future<void> pause();
   Future<void> stop();
-  Future<void> seek(Duration? position);
+  Future<void> seek(Duration? position, {int? index});
   Future<void> setSpeed(double speed);
   Future<void> setVolume(double volume);
 }
@@ -44,6 +51,7 @@ class _JustAudioPlayerAdapter implements EchoPlayerAdapter {
     handleInterruptions: false,
     handleAudioSessionActivation: false,
   );
+  ConcatenatingAudioSource? _playlist;
 
   @override
   Stream<bool> get playingStream => _player.playingStream;
@@ -57,6 +65,9 @@ class _JustAudioPlayerAdapter implements EchoPlayerAdapter {
 
   @override
   Stream<double> get speedStream => _player.speedStream;
+
+  @override
+  Stream<int?> get currentIndexStream => _player.currentIndexStream;
 
   @override
   bool get playing => _player.playing;
@@ -74,10 +85,31 @@ class _JustAudioPlayerAdapter implements EchoPlayerAdapter {
   double get speed => _player.speed;
 
   @override
+  int? get currentIndex => _player.currentIndex;
+
+  @override
+  int get queueLength => _playlist?.length ?? 0;
+
+  @override
   Future<Duration?> setAudioSource(
     AudioSource source, {
     Duration? initialPosition,
-  }) => _player.setAudioSource(source, initialPosition: initialPosition);
+    int? initialIndex,
+  }) {
+    _playlist = source is ConcatenatingAudioSource ? source : null;
+    return _player.setAudioSource(
+      source,
+      initialPosition: initialPosition,
+      initialIndex: initialIndex,
+    );
+  }
+
+  @override
+  Future<void> appendAudioSource(AudioSource source) async {
+    final playlist = _playlist;
+    if (playlist == null) return;
+    await playlist.add(source);
+  }
 
   @override
   Future<void> play() => _player.play();
@@ -86,10 +118,14 @@ class _JustAudioPlayerAdapter implements EchoPlayerAdapter {
   Future<void> pause() => _player.pause();
 
   @override
-  Future<void> stop() => _player.stop();
+  Future<void> stop() {
+    _playlist = null;
+    return _player.stop();
+  }
 
   @override
-  Future<void> seek(Duration? position) => _player.seek(position);
+  Future<void> seek(Duration? position, {int? index}) =>
+      _player.seek(position, index: index);
 
   @override
   Future<void> setSpeed(double speed) => _player.setSpeed(speed);
@@ -130,10 +166,14 @@ class EchoAudioHandler extends BaseAudioHandler {
   EchoPlayerAdapter get player => _player;
   bool _switchingSource = false;
   bool _keepPlayingAcrossSwitch = false;
+  bool _isQueueMode = false;
   int _playbackOpToken = 0;
 
   bool get isEffectivelyPlaying =>
       _player.playing || (_switchingSource && _keepPlayingAcrossSwitch);
+
+  Stream<int?> get queueIndexStream =>
+      _player.currentIndexStream.where((_) => _isQueueMode);
 
   Stream<void> get skipNextRequests => _skipNext.stream;
   Stream<void> get skipPrevRequests => _skipPrev.stream;
@@ -141,6 +181,20 @@ class EchoAudioHandler extends BaseAudioHandler {
   Stream<void> get rewindRequests => _rewind.stream;
   Stream<void> get playRequests => _playRequests.stream;
   Stream<void> get pauseRequests => _pauseRequests.stream;
+
+  void _setMediaItemIfChanged(MediaItem item) {
+    final prev = mediaItem.value;
+    if (prev != null &&
+        prev.id == item.id &&
+        prev.album == item.album &&
+        prev.title == item.title &&
+        prev.artist == item.artist &&
+        prev.duration == item.duration &&
+        prev.artUri == item.artUri) {
+      return;
+    }
+    mediaItem.add(item);
+  }
 
   /// 载入一个分块音源并广播媒体元数据（锁屏显示书名/章节/时长）。
   Future<void> setChunkSource(
@@ -154,6 +208,7 @@ class EchoAudioHandler extends BaseAudioHandler {
   }) async {
     _keepPlayingAcrossSwitch = isEffectivelyPlaying;
     _switchingSource = true;
+    _isQueueMode = false;
     try {
       final baseItem = MediaItem(
         id: uri.toString(),
@@ -164,7 +219,7 @@ class EchoAudioHandler extends BaseAudioHandler {
         // 锁屏 / 通知栏上部"小组件"的封面图
         artUri: artUri,
       );
-      mediaItem.add(baseItem);
+      _setMediaItemIfChanged(baseItem);
       final loadedDuration = await _player.setAudioSource(
         AudioSource.uri(uri, headers: headers.isEmpty ? null : headers),
         initialPosition: initialPosition,
@@ -172,12 +227,91 @@ class EchoAudioHandler extends BaseAudioHandler {
       if (duration == null &&
           loadedDuration != null &&
           loadedDuration > Duration.zero) {
-        mediaItem.add(baseItem.copyWith(duration: loadedDuration));
+        _setMediaItemIfChanged(baseItem.copyWith(duration: loadedDuration));
       }
     } finally {
       _switchingSource = false;
     }
     _broadcast();
+  }
+
+  /// 载入原生无缝队列播放列表（用于边看边读连续朗读，句间不断流、不反复重建通知栏）。
+  Future<void> setQueueSource(
+    List<Uri> uris, {
+    int initialIndex = 0,
+    String title = '',
+    String artist = '',
+    Uri? artUri,
+  }) async {
+    if (uris.isEmpty) return;
+    _keepPlayingAcrossSwitch = isEffectivelyPlaying;
+    _switchingSource = true;
+    _isQueueMode = true;
+    try {
+      _setMediaItemIfChanged(
+        MediaItem(
+          id: 'echo_live_queue',
+          album: 'Echo · 回声',
+          title: title.isEmpty ? 'Echo · 回声' : title,
+          artist: artist,
+          artUri: artUri,
+        ),
+      );
+      final safeIdx = initialIndex.clamp(0, uris.length - 1);
+      final playlist = ConcatenatingAudioSource(
+        useLazyPreparation: true,
+        children: uris.map((u) => AudioSource.uri(u)).toList(),
+      );
+      await _player.setAudioSource(
+        playlist,
+        initialIndex: safeIdx,
+        initialPosition: Duration.zero,
+      );
+    } finally {
+      _switchingSource = false;
+    }
+    _broadcast();
+  }
+
+  /// 向当前队列末尾追加下一句音频；若底层已先一步播到队尾，自动兜底推进到新入队条目。
+  Future<void> appendQueueSource(Uri uri) async {
+    if (!_isQueueMode) return;
+    final targetIndex = _player.queueLength;
+    await _player.appendAudioSource(AudioSource.uri(uri));
+    if (_player.processingState == ProcessingState.completed &&
+        _player.playing) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      if (_isQueueMode &&
+          _player.processingState == ProcessingState.completed &&
+          _player.playing &&
+          (_player.currentIndex ?? -1) < targetIndex) {
+        await _player.seek(Duration.zero, index: targetIndex);
+        unawaited(_player.play().catchError((Object _) {}));
+      }
+    }
+  }
+
+  /// 跳转到队列内指定下标条目。
+  Future<void> seekToQueueIndex(int index) async {
+    if (!_isQueueMode) return;
+    await _player.seek(Duration.zero, index: index);
+  }
+
+  /// 仅在跨章或书籍变化时更新锁屏/通知栏元数据，避免每句高频刷通知。
+  Future<void> updateQueueMetadata({
+    String title = '',
+    String artist = '',
+    Uri? artUri,
+  }) async {
+    _setMediaItemIfChanged(
+      MediaItem(
+        id: 'echo_live_queue',
+        album: 'Echo · 回声',
+        title: title.isEmpty ? 'Echo · 回声' : title,
+        artist: artist,
+        artUri: artUri,
+      ),
+    );
   }
 
   @override
@@ -264,6 +398,7 @@ class EchoAudioHandler extends BaseAudioHandler {
     _playbackOpToken++;
     _switchingSource = false;
     _keepPlayingAcrossSwitch = false;
+    _isQueueMode = false;
     await _player.stop();
     mediaItem.add(null);
     playbackState.add(
@@ -356,7 +491,8 @@ class EchoAudioHandler extends BaseAudioHandler {
 
 /// 经 audio_service 驱动的生产引擎（Android/iOS），集成 audio_session 音频焦点。
 /// 单例由 [tryInit] 在 main() 初始化；dispose 为空操作（会话与 App 同生命周期）。
-class AudioServiceEngine implements AudioEngine, LockScreenControls {
+class AudioServiceEngine
+    implements AudioEngine, LockScreenControls, QueueAudioEngine {
   AudioServiceEngine._(this._handler);
 
   static bool initialized = false;
@@ -500,6 +636,9 @@ class AudioServiceEngine implements AudioEngine, LockScreenControls {
       .map((_) {});
 
   @override
+  Stream<int?> get queueIndexStream => _handler.queueIndexStream;
+
+  @override
   Future<void> setSource(
     Uri uri, {
     Map<String, String> headers = const <String, String>{},
@@ -516,6 +655,38 @@ class AudioServiceEngine implements AudioEngine, LockScreenControls {
     title: mediaTitle ?? '',
     artist: mediaArtist ?? '',
     // 本地缓存文件（file://）或远端地址都可；本地绝对路径自动补全 file://。
+    artUri: parseArtUri(mediaArtUrl),
+  );
+
+  @override
+  Future<void> setQueueSource(
+    List<Uri> uris, {
+    int initialIndex = 0,
+    String? mediaTitle,
+    String? mediaArtist,
+    String? mediaArtUrl,
+  }) => _handler.setQueueSource(
+    uris,
+    initialIndex: initialIndex,
+    title: mediaTitle ?? '',
+    artist: mediaArtist ?? '',
+    artUri: parseArtUri(mediaArtUrl),
+  );
+
+  @override
+  Future<void> appendQueueSource(Uri uri) => _handler.appendQueueSource(uri);
+
+  @override
+  Future<void> seekToQueueIndex(int index) => _handler.seekToQueueIndex(index);
+
+  @override
+  Future<void> updateQueueMetadata({
+    String? mediaTitle,
+    String? mediaArtist,
+    String? mediaArtUrl,
+  }) => _handler.updateQueueMetadata(
+    title: mediaTitle ?? '',
+    artist: mediaArtist ?? '',
     artUri: parseArtUri(mediaArtUrl),
   );
 

@@ -5,12 +5,51 @@ import 'dart:typed_data';
 
 import 'package:echo/core/audio/chunked_player_controller.dart';
 import 'package:echo/core/audio/live_tts_player_controller.dart';
+import 'package:echo/core/audio/playback_wake_lock.dart';
 import 'package:echo/core/books/local_library_store.dart';
 import 'package:echo/core/settings/standalone_config_store.dart';
 import 'package:echo/core/tts/sherpa_tts_engine.dart';
 import 'package:echo/core/tts/tts_model_catalog.dart';
 import 'package:echo/core/tts/tts_model_manager.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+class _RecordingWakeLockService implements PlaybackWakeLockService {
+  int acquireCount = 0;
+  int releaseCount = 0;
+  bool isHeld = false;
+
+  @override
+  Future<void> acquire() async {
+    acquireCount++;
+    isHeld = true;
+  }
+
+  @override
+  Future<void> release() async {
+    releaseCount++;
+    isHeld = false;
+  }
+}
+
+class _FlakyOnceTtsEngine extends FakeOnDeviceTtsEngine {
+  _FlakyOnceTtsEngine({required this.failKeyword});
+
+  final String failKeyword;
+  int failedAttempts = 0;
+
+  @override
+  Future<TtsSynthesisResult> synthesize(
+    String text, {
+    int speakerId = 0,
+    double speed = 1.0,
+  }) async {
+    if (text.contains(failKeyword) && failedAttempts == 0) {
+      failedAttempts++;
+      throw StateError('transient TTS binder failure');
+    }
+    return super.synthesize(text, speakerId: speakerId, speed: speed);
+  }
+}
 
 class _FlickeringFakeAudioEngine extends FakeAudioEngine {
   @override
@@ -454,6 +493,163 @@ void main() {
         expect(controller.state.chapterIndex, 1);
         expect(controller.state.speed, 1.75);
         expect(audioEngine.speed, 1.75);
+      },
+    );
+
+    test(
+      'streams through native queue across chapter boundaries without restarting player',
+      () async {
+        const sampleTxt =
+            '第一章 初见\n\n第一句在队列中起播。第二句紧接预合成。第三句继续排队。第四句准备跨章。\n\n第二章 远行\n\n第二章第一句无缝衔接。第二章第二句继续播放。';
+        final book = await libraryStore.importBytes(
+          Uint8List.fromList(utf8.encode(sampleTxt)),
+          filename: 'queue_cross_chapter.txt',
+        );
+        final wakeLock = _RecordingWakeLockService();
+        final controller = LiveTtsPlayerController(
+          libraryStore: libraryStore,
+          ttsEngine: ttsEngine,
+          audioEngine: audioEngine,
+          wakeLockService: wakeLock,
+          resolveActiveModel: () => fakeModelPaths,
+          readConfig: () => const StandaloneConfig(
+            activeTtsModelId: 'vits-melo-tts-zh_en',
+            activeTtsSpeakerId: 0,
+          ),
+          cacheDirOverride: cacheDir,
+        );
+        addTearDown(controller.dispose);
+
+        await controller.playBookChapter(book, chapterIndex: 0);
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+
+        // 整个连续朗读期间只调用一次 setQueueSource，后续句子通过 appendQueueSource 连续入队
+        expect(audioEngine.setQueueCalls, 1);
+        expect(audioEngine.appendQueueCalls, greaterThanOrEqualTo(4));
+        expect(audioEngine.metadataUpdateCalls, 0);
+        expect(wakeLock.isHeld, isTrue);
+
+        // 连续播完第一章全部句子，无缝滑入第二章
+        for (var i = 0; i < 5; i++) {
+          audioEngine.emitCompleted();
+          await Future<void>.delayed(const Duration(milliseconds: 30));
+        }
+
+        expect(controller.state.chapterIndex, 1);
+        expect(controller.state.isPlaying, isTrue);
+        expect(controller.state.currentCueText, contains('第二章'));
+        expect(audioEngine.setQueueCalls, 1);
+        expect(audioEngine.metadataUpdateCalls, 1);
+        expect(audioEngine.lastMediaArtist, contains('第二章'));
+
+        // 播完第二章剩余句子直到全书结束 -> 自动释放唤醒锁并停止
+        for (var i = 0; i < 5; i++) {
+          if (!controller.state.isPlaying) break;
+          audioEngine.emitCompleted();
+          await Future<void>.delayed(const Duration(milliseconds: 30));
+        }
+        expect(controller.state.isPlaying, isFalse);
+        expect(wakeLock.isHeld, isFalse);
+      },
+    );
+
+    test(
+      'keeps playing state active while waiting on slow TTS at queue tail and resumes automatically',
+      () async {
+        final slowTts = FakeOnDeviceTtsEngine(
+          syntheticDelay: const Duration(milliseconds: 80),
+        );
+        addTearDown(slowTts.dispose);
+        final book = await libraryStore.importBytes(
+          Uint8List.fromList(utf8.encode('第一章\n第一句很快播完。第二句合成较慢但应自动续播。')),
+          filename: 'slow_tail.txt',
+        );
+        final wakeLock = _RecordingWakeLockService();
+        final controller = LiveTtsPlayerController(
+          libraryStore: libraryStore,
+          ttsEngine: slowTts,
+          audioEngine: audioEngine,
+          wakeLockService: wakeLock,
+          resolveActiveModel: () => fakeModelPaths,
+          readConfig: () => const StandaloneConfig(
+            activeTtsModelId: 'vits-melo-tts-zh_en',
+            activeTtsSpeakerId: 0,
+          ),
+          cacheDirOverride: cacheDir,
+        );
+        addTearDown(controller.dispose);
+
+        await controller.playBookChapter(book, chapterIndex: 0);
+        expect(controller.state.sentenceIndex, 0);
+
+        // 第二句尚未合成完时，第一句已播完触发 completed
+        audioEngine.emitCompleted();
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        expect(controller.state.isPlaying, isTrue);
+        expect(controller.state.isSynthesizing, isTrue);
+        expect(wakeLock.isHeld, isTrue);
+
+        // 等待第二句合成并自动追尾入队推进
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        expect(controller.state.sentenceIndex, 1);
+        expect(controller.state.isPlaying, isTrue);
+        expect(controller.state.isSynthesizing, isFalse);
+      },
+    );
+
+    test(
+      'skips punctuation-only sentences, retries transient synthesis failure, and releases wake lock on pause/stop',
+      () async {
+        final flakyTts = _FlakyOnceTtsEngine(failKeyword: '易抖动');
+        addTearDown(flakyTts.dispose);
+        final book = await libraryStore.importBytes(
+          Uint8List.fromList(
+            utf8.encode('第一章\n第一句稳定起播。\n……\n第二句包含易抖动词汇但重试成功。'),
+          ),
+          filename: 'resilient_tts.txt',
+        );
+        final wakeLock = _RecordingWakeLockService();
+        final controller = LiveTtsPlayerController(
+          libraryStore: libraryStore,
+          ttsEngine: flakyTts,
+          audioEngine: audioEngine,
+          wakeLockService: wakeLock,
+          resolveActiveModel: () => fakeModelPaths,
+          readConfig: () => const StandaloneConfig(
+            activeTtsModelId: 'vits-melo-tts-zh_en',
+            activeTtsSpeakerId: 0,
+          ),
+          cacheDirOverride: cacheDir,
+        );
+        addTearDown(controller.dispose);
+
+        await controller.playBookChapter(book, chapterIndex: 0);
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+
+        expect(flakyTts.failedAttempts, 1);
+        expect(
+          flakyTts.synthesizedTexts.any((t) => t.trim() == '……'),
+          isFalse,
+          reason: '纯标点句应被自动跳过',
+        );
+        expect(
+          flakyTts.synthesizedTexts.any((t) => t.contains('易抖动')),
+          isTrue,
+          reason: '单句瞬时失败重试后应成功进入队列',
+        );
+        expect(wakeLock.isHeld, isTrue);
+
+        await controller.togglePlayPause();
+        expect(controller.state.isPlaying, isFalse);
+        expect(wakeLock.isHeld, isFalse);
+
+        await controller.togglePlayPause();
+        expect(controller.state.isPlaying, isTrue);
+        expect(wakeLock.isHeld, isTrue);
+
+        await controller.stop();
+        expect(controller.state.hasBook, isFalse);
+        expect(wakeLock.isHeld, isFalse);
       },
     );
   });

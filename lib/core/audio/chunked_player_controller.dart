@@ -58,11 +58,35 @@ abstract class LockScreenControls {
   Stream<void> get pauseRequests;
 }
 
+/// 支持原生无缝队列播放的音频引擎接口（用于边看边读连续播放，避免句间停播导致锁屏中断）。
+abstract class QueueAudioEngine {
+  Stream<int?> get queueIndexStream;
+
+  Future<void> setQueueSource(
+    List<Uri> uris, {
+    int initialIndex = 0,
+    String? mediaTitle,
+    String? mediaArtist,
+    String? mediaArtUrl,
+  });
+
+  Future<void> appendQueueSource(Uri uri);
+
+  Future<void> seekToQueueIndex(int index);
+
+  Future<void> updateQueueMetadata({
+    String? mediaTitle,
+    String? mediaArtist,
+    String? mediaArtUrl,
+  });
+}
+
 /// 基于 just_audio 的生产音频引擎（支持携带 Bearer Authorization 头）。
-class JustAudioEngine implements AudioEngine {
+class JustAudioEngine implements AudioEngine, QueueAudioEngine {
   JustAudioEngine({AudioPlayer? player}) : _player = player ?? AudioPlayer();
 
   final AudioPlayer _player;
+  ConcatenatingAudioSource? _playlist;
 
   @override
   Stream<Duration> get positionStream => _player.positionStream;
@@ -76,6 +100,10 @@ class JustAudioEngine implements AudioEngine {
       .map((_) {});
 
   @override
+  Stream<int?> get queueIndexStream =>
+      _player.currentIndexStream.where((_) => _playlist != null);
+
+  @override
   Future<void> setSource(
     Uri uri, {
     Map<String, String> headers = const <String, String>{},
@@ -85,12 +113,67 @@ class JustAudioEngine implements AudioEngine {
     Duration? mediaDuration,
     String? mediaArtUrl,
   }) async {
+    _playlist = null;
     final source = AudioSource.uri(
       uri,
       headers: headers.isEmpty ? null : headers,
     );
     await _player.setAudioSource(source, initialPosition: initialPosition);
   }
+
+  @override
+  Future<void> setQueueSource(
+    List<Uri> uris, {
+    int initialIndex = 0,
+    String? mediaTitle,
+    String? mediaArtist,
+    String? mediaArtUrl,
+  }) async {
+    if (uris.isEmpty) return;
+    final safeIdx = initialIndex.clamp(0, uris.length - 1);
+    final playlist = ConcatenatingAudioSource(
+      useLazyPreparation: true,
+      children: uris.map((u) => AudioSource.uri(u)).toList(),
+    );
+    _playlist = playlist;
+    await _player.setAudioSource(
+      playlist,
+      initialIndex: safeIdx,
+      initialPosition: Duration.zero,
+    );
+  }
+
+  @override
+  Future<void> appendQueueSource(Uri uri) async {
+    final playlist = _playlist;
+    if (playlist == null) return;
+    final targetIndex = playlist.length;
+    await playlist.add(AudioSource.uri(uri));
+    if (_player.processingState == ProcessingState.completed &&
+        _player.playing) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      if (_playlist == playlist &&
+          _player.processingState == ProcessingState.completed &&
+          _player.playing &&
+          (_player.currentIndex ?? -1) < targetIndex) {
+        await _player.seek(Duration.zero, index: targetIndex);
+        unawaited(_player.play().catchError((Object _) {}));
+      }
+    }
+  }
+
+  @override
+  Future<void> seekToQueueIndex(int index) async {
+    if (_playlist == null) return;
+    await _player.seek(Duration.zero, index: index);
+  }
+
+  @override
+  Future<void> updateQueueMetadata({
+    String? mediaTitle,
+    String? mediaArtist,
+    String? mediaArtUrl,
+  }) async {}
 
   @override
   Future<void> play() async {
@@ -101,7 +184,10 @@ class JustAudioEngine implements AudioEngine {
   Future<void> pause() => _player.pause();
 
   @override
-  Future<void> stop() => _player.stop();
+  Future<void> stop() async {
+    _playlist = null;
+    await _player.stop();
+  }
 
   @override
   Future<void> seek(Duration position) => _player.seek(position);
@@ -114,17 +200,23 @@ class JustAudioEngine implements AudioEngine {
       _player.setVolume(volume.clamp(0.0, 1.0));
 
   @override
-  Future<void> dispose() => _player.dispose();
+  Future<void> dispose() async {
+    _playlist = null;
+    await _player.dispose();
+  }
 }
 
 /// 纯内存音频引擎：供单元测试与 Widget 测试驱动分块续播、跨块跳转、锁屏播控与字幕同步。
-class FakeAudioEngine implements AudioEngine, LockScreenControls {
+class FakeAudioEngine
+    implements AudioEngine, LockScreenControls, QueueAudioEngine {
   final StreamController<Duration> _positionController =
       StreamController<Duration>.broadcast();
   final StreamController<bool> _playingController =
       StreamController<bool>.broadcast();
   final StreamController<void> _completedController =
       StreamController<void>.broadcast();
+  final StreamController<int?> _queueIndexController =
+      StreamController<int?>.broadcast();
   final StreamController<void> _skipNextController =
       StreamController<void>.broadcast();
   final StreamController<void> _skipPrevController =
@@ -150,6 +242,13 @@ class FakeAudioEngine implements AudioEngine, LockScreenControls {
   double volume = 1.0;
   int stopCount = 0;
 
+  final List<Uri> queueUris = <Uri>[];
+  int currentQueueIndex = 0;
+  bool _queueCompletedWaiting = false;
+  int setQueueCalls = 0;
+  int appendQueueCalls = 0;
+  int metadataUpdateCalls = 0;
+
   @override
   Stream<Duration> get positionStream => _positionController.stream;
 
@@ -158,6 +257,9 @@ class FakeAudioEngine implements AudioEngine, LockScreenControls {
 
   @override
   Stream<void> get completedStream => _completedController.stream;
+
+  @override
+  Stream<int?> get queueIndexStream => _queueIndexController.stream;
 
   @override
   Stream<void> get skipToNextRequests => _skipNextController.stream;
@@ -187,6 +289,9 @@ class FakeAudioEngine implements AudioEngine, LockScreenControls {
     Duration? mediaDuration,
     String? mediaArtUrl,
   }) async {
+    queueUris.clear();
+    currentQueueIndex = 0;
+    _queueCompletedWaiting = false;
     lastUri = uri;
     lastHeaders = headers;
     lastMediaTitle = mediaTitle;
@@ -195,6 +300,70 @@ class FakeAudioEngine implements AudioEngine, LockScreenControls {
     lastMediaArtUrl = mediaArtUrl;
     position = initialPosition;
     _positionController.add(position);
+  }
+
+  @override
+  Future<void> setQueueSource(
+    List<Uri> uris, {
+    int initialIndex = 0,
+    String? mediaTitle,
+    String? mediaArtist,
+    String? mediaArtUrl,
+  }) async {
+    if (uris.isEmpty) return;
+    setQueueCalls++;
+    final safeIdx = initialIndex.clamp(0, uris.length - 1);
+    await setSource(
+      uris[safeIdx],
+      mediaTitle: mediaTitle,
+      mediaArtist: mediaArtist,
+      mediaArtUrl: mediaArtUrl,
+    );
+    queueUris
+      ..clear()
+      ..addAll(uris);
+    currentQueueIndex = safeIdx;
+    _queueCompletedWaiting = false;
+    _queueIndexController.add(currentQueueIndex);
+  }
+
+  @override
+  Future<void> appendQueueSource(Uri uri) async {
+    appendQueueCalls++;
+    queueUris.add(uri);
+    if (playing &&
+        _queueCompletedWaiting &&
+        currentQueueIndex + 1 < queueUris.length) {
+      _queueCompletedWaiting = false;
+      currentQueueIndex++;
+      lastUri = queueUris[currentQueueIndex];
+      position = Duration.zero;
+      _positionController.add(position);
+      _queueIndexController.add(currentQueueIndex);
+    }
+  }
+
+  @override
+  Future<void> seekToQueueIndex(int index) async {
+    if (index < 0 || index >= queueUris.length) return;
+    currentQueueIndex = index;
+    lastUri = queueUris[index];
+    position = Duration.zero;
+    _queueCompletedWaiting = false;
+    _positionController.add(position);
+    _queueIndexController.add(currentQueueIndex);
+  }
+
+  @override
+  Future<void> updateQueueMetadata({
+    String? mediaTitle,
+    String? mediaArtist,
+    String? mediaArtUrl,
+  }) async {
+    metadataUpdateCalls++;
+    lastMediaTitle = mediaTitle;
+    lastMediaArtist = mediaArtist;
+    lastMediaArtUrl = mediaArtUrl;
   }
 
   @override
@@ -212,6 +381,9 @@ class FakeAudioEngine implements AudioEngine, LockScreenControls {
   @override
   Future<void> stop() async {
     stopCount++;
+    queueUris.clear();
+    currentQueueIndex = 0;
+    _queueCompletedWaiting = false;
     playing = false;
     _playingController.add(false);
   }
@@ -238,8 +410,21 @@ class FakeAudioEngine implements AudioEngine, LockScreenControls {
     _positionController.add(next);
   }
 
-  /// 测试辅助：模拟当前分块播放完毕。
+  /// 测试辅助：模拟当前分块播放完毕；在队列模式下自动滑入下一条，到尾时触发 completedStream。
   void emitCompleted() {
+    if (queueUris.isNotEmpty) {
+      if (currentQueueIndex + 1 < queueUris.length) {
+        currentQueueIndex++;
+        lastUri = queueUris[currentQueueIndex];
+        position = Duration.zero;
+        _positionController.add(position);
+        _queueIndexController.add(currentQueueIndex);
+        return;
+      }
+      _queueCompletedWaiting = true;
+      _completedController.add(null);
+      return;
+    }
     _completedController.add(null);
   }
 
@@ -256,6 +441,7 @@ class FakeAudioEngine implements AudioEngine, LockScreenControls {
     await _positionController.close();
     await _playingController.close();
     await _completedController.close();
+    await _queueIndexController.close();
     await _skipNextController.close();
     await _skipPrevController.close();
     await _fastForwardController.close();

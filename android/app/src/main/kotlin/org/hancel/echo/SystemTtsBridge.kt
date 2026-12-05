@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
@@ -126,81 +127,145 @@ class SystemTtsBridge(private val context: Context) {
         onError: (String) -> Unit
     ) {
         executor.execute {
+            val pm = context.applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            val synthLock = try {
+                pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "echo:system_tts_synth_wakelock")?.apply {
+                    setReferenceCounted(false)
+                    acquire(60_000L)
+                }
+            } catch (_: Exception) {
+                null
+            }
             try {
-                val engine = ensureEngineLocked(enginePackage)
-                if (voiceName.isNotEmpty()) {
-                    val targetVoice = try {
-                        engine.voices?.firstOrNull { it.name == voiceName }
-                    } catch (_: Exception) {
-                        null
-                    }
-                    if (targetVoice != null) {
-                        engine.voice = targetVoice
-                    }
-                }
-                engine.setSpeechRate(speed.toFloat().coerceIn(0.5f, 2.5f))
-
-                val outFile = File(outputPath)
-                outFile.parentFile?.mkdirs()
-                if (outFile.exists()) {
-                    outFile.delete()
-                }
-
-                val utteranceId = "echo_sys_tts_${utteranceSeq.incrementAndGet()}"
-                val doneLatch = CountDownLatch(1)
-                var synthErr: String? = null
-
-                engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(uid: String?) {}
-
-                    override fun onDone(uid: String?) {
-                        if (uid == utteranceId) {
-                            doneLatch.countDown()
-                        }
-                    }
-
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(uid: String?) {
-                        if (uid == utteranceId) {
-                            synthErr = "系统语音合成失败"
-                            doneLatch.countDown()
-                        }
-                    }
-
-                    override fun onError(uid: String?, errorCode: Int) {
-                        if (uid == utteranceId) {
-                            synthErr = "系统语音合成失败（错误码 $errorCode）"
-                            doneLatch.countDown()
-                        }
-                    }
-                })
-
-                val params = Bundle()
-                val callStatus = engine.synthesizeToFile(text, params, outFile, utteranceId)
-                if (callStatus != TextToSpeech.SUCCESS) {
-                    throw IllegalStateException("调用系统 TTS 合成失败（code=$callStatus）")
-                }
-
-                val finished = doneLatch.await(30, TimeUnit.SECONDS)
-                if (!finished) {
+                var lastErr: Exception? = null
+                for (attempt in 0..1) {
                     try {
-                        engine.stop()
-                    } catch (_: Exception) {
+                        val path = synthesizeOnceLocked(
+                            enginePackage = enginePackage,
+                            voiceName = voiceName,
+                            text = text,
+                            speed = speed,
+                            outputPath = outputPath
+                        )
+                        mainHandler.post { onSuccess(path) }
+                        return@execute
+                    } catch (e: Exception) {
+                        lastErr = e
+                        if (attempt == 0) {
+                            resetEngineLocked()
+                        }
                     }
-                    throw IllegalStateException("系统 TTS 合成超时（超过 30 秒）")
                 }
-                if (synthErr != null) {
-                    throw IllegalStateException(synthErr)
+                val msg = lastErr?.message ?: "系统 TTS 合成异常"
+                mainHandler.post { onError(msg) }
+            } finally {
+                try {
+                    if (synthLock?.isHeld == true) {
+                        synthLock.release()
+                    }
+                } catch (_: Exception) {
                 }
-                if (!outFile.exists() || outFile.length() <= 12) {
-                    throw IllegalStateException("系统 TTS 未生成有效音频输出")
-                }
-
-                mainHandler.post { onSuccess(outFile.absolutePath) }
-            } catch (e: Exception) {
-                mainHandler.post { onError(e.message ?: "系统 TTS 合成异常") }
             }
         }
+    }
+
+    private fun synthesizeOnceLocked(
+        enginePackage: String,
+        voiceName: String,
+        text: String,
+        speed: Double,
+        outputPath: String
+    ): String {
+        val engine = ensureEngineLocked(enginePackage)
+        if (voiceName.isNotEmpty()) {
+            val targetVoice = try {
+                engine.voices?.firstOrNull { it.name == voiceName }
+            } catch (_: Exception) {
+                null
+            }
+            if (targetVoice != null) {
+                engine.voice = targetVoice
+            }
+        }
+        engine.setSpeechRate(speed.toFloat().coerceIn(0.5f, 2.5f))
+
+        val outFile = File(outputPath)
+        outFile.parentFile?.mkdirs()
+        if (outFile.exists()) {
+            outFile.delete()
+        }
+
+        val utteranceId = "echo_sys_tts_${utteranceSeq.incrementAndGet()}"
+        val doneLatch = CountDownLatch(1)
+        var synthErr: String? = null
+
+        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(uid: String?) {}
+
+            override fun onDone(uid: String?) {
+                if (uid == utteranceId) {
+                    doneLatch.countDown()
+                }
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun onError(uid: String?) {
+                if (uid == utteranceId) {
+                    synthErr = "系统语音合成失败"
+                    doneLatch.countDown()
+                }
+            }
+
+            override fun onError(uid: String?, errorCode: Int) {
+                if (uid == utteranceId) {
+                    synthErr = "系统语音合成失败（错误码 $errorCode）"
+                    doneLatch.countDown()
+                }
+            }
+        })
+
+        val params = Bundle()
+        val callStatus = engine.synthesizeToFile(text, params, outFile, utteranceId)
+        if (callStatus != TextToSpeech.SUCCESS) {
+            throw IllegalStateException("调用系统 TTS 合成失败（code=$callStatus）")
+        }
+
+        val finished = doneLatch.await(30, TimeUnit.SECONDS)
+        if (!finished) {
+            try {
+                engine.stop()
+            } catch (_: Exception) {
+            }
+            throw IllegalStateException("系统 TTS 合成超时（超过 30 秒）")
+        }
+        if (synthErr != null) {
+            throw IllegalStateException(synthErr)
+        }
+        if (!outFile.exists() || outFile.length() <= 12) {
+            throw IllegalStateException("系统 TTS 未生成有效音频输出")
+        }
+
+        return outFile.absolutePath
+    }
+
+    private fun resetEngineLocked() {
+        val current = tts ?: return
+        val shutdownLatch = CountDownLatch(1)
+        mainHandler.post {
+            try {
+                current.stop()
+                current.shutdown()
+            } catch (_: Exception) {
+            } finally {
+                shutdownLatch.countDown()
+            }
+        }
+        try {
+            shutdownLatch.await(2, TimeUnit.SECONDS)
+        } catch (_: Exception) {
+        }
+        tts = null
+        activeEnginePackage = null
     }
 
     private fun ensureEngineLocked(enginePackage: String): TextToSpeech {
@@ -210,19 +275,7 @@ class SystemTtsBridge(private val context: Context) {
         }
 
         if (current != null) {
-            val shutdownLatch = CountDownLatch(1)
-            mainHandler.post {
-                try {
-                    current.stop()
-                    current.shutdown()
-                } catch (_: Exception) {
-                } finally {
-                    shutdownLatch.countDown()
-                }
-            }
-            shutdownLatch.await(2, TimeUnit.SECONDS)
-            tts = null
-            activeEnginePackage = null
+            resetEngineLocked()
         }
 
         val initLatch = CountDownLatch(1)
