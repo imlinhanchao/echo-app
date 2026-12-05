@@ -1049,19 +1049,36 @@ class BookSourceManager extends StateNotifier<BookSourcesState> {
   }
 
   /// 判断指定书源是否支持「以书荐书 / 相似图书推荐」。
-  bool supportsSimilarBooks(String providerId) {
-    final target = state.sourceById(providerId);
-    if (target == null || !target.isEnabled) return false;
-    if (target.definition.similar != null || target.id == 'zlib') {
-      return true;
+  bool supportsSimilarBooks(String providerId) =>
+      resolveSimilarProviderId(providerId) != null;
+
+  /// 解析可用于「以书荐书」的已启用书源 ID（兼容旧记录中 `provider == "zlib"` 映射到 `ebook_api` 源）。
+  String? resolveSimilarProviderId(String providerId) {
+    final trimmed = providerId.trim();
+    if (trimmed.isEmpty) return null;
+    final target = state.sourceById(trimmed);
+    if (target != null && target.isEnabled) {
+      if (target.definition.similar != null || target.id == 'zlib') {
+        return target.id;
+      }
+      if (target.driver == BookSourceDriverType.ebookApi &&
+          target.effectiveDomains.isNotEmpty &&
+          (target.definition.ebookApi?.remoteProvider ?? 'zlib').trim() ==
+              'zlib') {
+        return target.id;
+      }
     }
-    if (target.driver == BookSourceDriverType.ebookApi &&
-        target.effectiveDomains.isNotEmpty &&
-        (target.definition.ebookApi?.remoteProvider ?? 'zlib').trim() ==
-            'zlib') {
-      return true;
+    if (trimmed.toLowerCase() == 'zlib') {
+      for (final s in state.enabledSources) {
+        if (s.driver == BookSourceDriverType.ebookApi &&
+            s.effectiveDomains.isNotEmpty &&
+            (s.definition.ebookApi?.remoteProvider ?? 'zlib').trim() ==
+                'zlib') {
+          return s.id;
+        }
+      }
     }
-    return false;
+    return null;
   }
 
   /// 获取基于某本书的相似推荐列表（Z-Recommended）。

@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/api/models.dart';
 import '../../core/audio/chunked_player_controller.dart';
 import '../../core/audio/live_tts_player_controller.dart';
+import '../../core/book_sources/book_source_manager.dart';
 import '../../core/books/local_library_store.dart';
 import '../../design/book_cover.dart';
 import '../../design/echo_ambient.dart';
@@ -16,6 +17,7 @@ import '../../design/echo_surfaces.dart';
 import '../../design/echo_tokens.dart';
 import '../auth/auth_controller.dart';
 import '../book_sources/book_sources_page.dart';
+import '../discover/similar_books_page.dart';
 import '../player/player_sheet.dart' show formatDurationMs, openPlayer;
 import '../reader/reader_page.dart';
 import '../shell/echo_shell.dart' show EchoShell;
@@ -444,10 +446,8 @@ class BookshelfTab extends ConsumerWidget {
                   final width = constraints.maxWidth;
                   final cols = width >= 1040
                       ? 5
-                      : (width >= 760
-                            ? 4
-                            : (width >= 520 ? 3 : 2));
-                  const spacing = 16.0;
+                      : (width >= 760 ? 4 : 3);
+                  const spacing = 12.0;
                   final colWidth = (width - spacing * (cols - 1)) / cols;
                   final coverHeight = colWidth * 1.42;
                   const metaHeight = 72.0;
@@ -900,6 +900,11 @@ class _BookCoverTile extends ConsumerWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final fmt = book.format.toLowerCase();
     final isReadable = fmt == 'epub' || fmt == 'txt';
+    final similarProviderId = book.providerBookId.trim().isNotEmpty
+        ? ref
+              .watch(bookSourceControllerProvider.notifier)
+              .resolveSimilarProviderId(book.provider)
+        : null;
     final authorText = book.authors.isNotEmpty
         ? book.authors.join(', ')
         : '未知作者';
@@ -999,6 +1004,23 @@ class _BookCoverTile extends ConsumerWidget {
                             useSafeArea: true,
                             builder: (_) => ConvertSheet(book: book),
                           );
+                        } else if (value == 'similar' &&
+                            similarProviderId != null) {
+                          final headers =
+                              ref
+                                  .read(bookSourceControllerProvider)
+                                  .sourceById(similarProviderId)
+                                  ?.definition
+                                  .effectiveImageHeaders ??
+                              const <String, String>{};
+                          await openSimilarBooksPage(
+                            context,
+                            providerId: similarProviderId,
+                            seedRef: book.providerBookId.trim(),
+                            seedTitle: book.title,
+                            seedAuthor: authorText,
+                            imageHeaders: headers,
+                          );
                         } else if (value == 'delete') {
                           final ok = await confirmDelete(
                             context,
@@ -1030,6 +1052,16 @@ class _BookCoverTile extends ConsumerWidget {
                               dense: true,
                               leading: Icon(Icons.graphic_eq_rounded),
                               title: Text('制作有声书'),
+                            ),
+                          ),
+                        if (similarProviderId != null)
+                          PopupMenuItem(
+                            key: Key('book_similar_${book.id}'),
+                            value: 'similar',
+                            child: const ListTile(
+                              dense: true,
+                              leading: Icon(Icons.auto_awesome_outlined),
+                              title: Text('依据推荐'),
                             ),
                           ),
                         const PopupMenuItem(

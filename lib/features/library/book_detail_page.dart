@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/api/models.dart';
 import '../../core/audio/chunked_player_controller.dart';
 import '../../core/audio/live_tts_player_controller.dart';
+import '../../core/book_sources/book_source_manager.dart';
 import '../../core/export/book_exporter.dart';
 import '../../core/notes/reading_annotation_store.dart';
 import '../../core/offline/offline_store.dart';
@@ -18,6 +19,7 @@ import '../../design/echo_metrics.dart';
 import '../../design/echo_surfaces.dart';
 import '../../design/echo_tokens.dart';
 import '../auth/auth_controller.dart';
+import '../discover/similar_books_page.dart';
 import '../library/convert_sheet.dart';
 import '../library/library_controller.dart';
 import '../player/player_sheet.dart' show formatDurationMs, openPlayer;
@@ -427,6 +429,102 @@ class _BookDetailPageState extends ConsumerState<BookDetailPage> {
                     ),
                     const SizedBox(height: EchoMetrics.space3),
                   ],
+
+                  Builder(
+                    builder: (context) {
+                      final similarProviderId =
+                          book.providerBookId.trim().isNotEmpty
+                          ? ref
+                                .watch(bookSourceControllerProvider.notifier)
+                                .resolveSimilarProviderId(book.provider)
+                          : null;
+                      if (similarProviderId == null) {
+                        return const SizedBox.shrink();
+                      }
+                      final headers =
+                          ref
+                              .read(bookSourceControllerProvider)
+                              .sourceById(similarProviderId)
+                              ?.definition
+                              .effectiveImageHeaders ??
+                          const <String, String>{};
+                      return Padding(
+                        padding: const EdgeInsets.only(
+                          bottom: EchoMetrics.space3,
+                        ),
+                        child: Container(
+                          decoration: echoElevatedCardDecoration(
+                            context,
+                            radius: 14,
+                            borderColor: hairline,
+                          ),
+                          child: InkWell(
+                            key: const Key('detail_z_recommended'),
+                            borderRadius: BorderRadius.circular(14),
+                            onTap: () => openSimilarBooksPage(
+                              context,
+                              providerId: similarProviderId,
+                              seedRef: book.providerBookId.trim(),
+                              seedTitle: book.title,
+                              seedAuthor: authorText,
+                              imageHeaders: headers,
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 12,
+                              ),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 34,
+                                    height: 34,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: tokens.primary.withValues(
+                                        alpha: 0.14,
+                                      ),
+                                    ),
+                                    child: Icon(
+                                      Icons.auto_awesome_outlined,
+                                      size: 18,
+                                      color: tokens.primary,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          'Z-Recommended 依据推荐',
+                                          style: textTheme.titleSmall?.copyWith(
+                                            color: tokens.textPrimary,
+                                          ),
+                                        ),
+                                        Text(
+                                          '基于本书从 Z-Library 推荐相似好书',
+                                          style: textTheme.labelSmall?.copyWith(
+                                            color: tokens.textSecondary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  Icon(
+                                    Icons.chevron_right_rounded,
+                                    size: 20,
+                                    color: tokens.textSecondary,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
 
                   if (annotations.isNotEmpty) ...[
                     Container(
