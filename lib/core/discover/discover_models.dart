@@ -70,6 +70,10 @@ class DiscoverBook {
     this.coverUrl = '',
     this.detailUrl = '',
     this.sourceId = '',
+    this.bookSourceId = '',
+    this.bookRef = '',
+    this.format = '',
+    this.size = '',
     this.imageHeaders = const <String, String>{},
     this.extraSections = const <DiscoverExtraSection>[],
   });
@@ -106,6 +110,10 @@ class DiscoverBook {
       coverUrl: (json['cover_url'] as String? ?? '').trim(),
       detailUrl: (json['detail_url'] as String? ?? '').trim(),
       sourceId: (json['source_id'] as String? ?? '').trim(),
+      bookSourceId: (json['book_source_id'] as String? ?? '').trim(),
+      bookRef: (json['book_ref'] as String? ?? '').trim(),
+      format: (json['format'] as String? ?? '').trim(),
+      size: (json['size'] as String? ?? '').trim(),
       imageHeaders: Map<String, String>.unmodifiable(imageHeaders),
       extraSections: List<DiscoverExtraSection>.unmodifiable(extraSections),
     );
@@ -126,6 +134,10 @@ class DiscoverBook {
   final String coverUrl;
   final String detailUrl;
   final String sourceId;
+  final String bookSourceId;
+  final String bookRef;
+  final String format;
+  final String size;
   final Map<String, String> imageHeaders;
   final List<DiscoverExtraSection> extraSections;
 
@@ -183,6 +195,10 @@ class DiscoverBook {
       coverUrl: coverUrl.isNotEmpty ? coverUrl : detail.coverUrl,
       detailUrl: detailUrl.isNotEmpty ? detailUrl : detail.detailUrl,
       sourceId: sourceId.isNotEmpty ? sourceId : detail.sourceId,
+      bookSourceId: bookSourceId.isNotEmpty ? bookSourceId : detail.bookSourceId,
+      bookRef: bookRef.isNotEmpty ? bookRef : detail.bookRef,
+      format: format.isNotEmpty ? format : detail.format,
+      size: size.isNotEmpty ? size : detail.size,
       imageHeaders: imageHeaders.isNotEmpty ? imageHeaders : detail.imageHeaders,
       extraSections: List<DiscoverExtraSection>.unmodifiable(mergedExtras),
     );
@@ -204,6 +220,10 @@ class DiscoverBook {
     String? coverUrl,
     String? detailUrl,
     String? sourceId,
+    String? bookSourceId,
+    String? bookRef,
+    String? format,
+    String? size,
     Map<String, String>? imageHeaders,
     List<DiscoverExtraSection>? extraSections,
   }) => DiscoverBook(
@@ -222,6 +242,10 @@ class DiscoverBook {
     coverUrl: coverUrl ?? this.coverUrl,
     detailUrl: detailUrl ?? this.detailUrl,
     sourceId: sourceId ?? this.sourceId,
+    bookSourceId: bookSourceId ?? this.bookSourceId,
+    bookRef: bookRef ?? this.bookRef,
+    format: format ?? this.format,
+    size: size ?? this.size,
     imageHeaders: imageHeaders ?? this.imageHeaders,
     extraSections: extraSections ?? this.extraSections,
   );
@@ -242,6 +266,10 @@ class DiscoverBook {
     if (coverUrl.isNotEmpty) 'cover_url': coverUrl,
     if (detailUrl.isNotEmpty) 'detail_url': detailUrl,
     if (sourceId.isNotEmpty) 'source_id': sourceId,
+    if (bookSourceId.isNotEmpty) 'book_source_id': bookSourceId,
+    if (bookRef.isNotEmpty) 'book_ref': bookRef,
+    if (format.isNotEmpty) 'format': format,
+    if (size.isNotEmpty) 'size': size,
     if (imageHeaders.isNotEmpty) 'image_headers': imageHeaders,
     if (extraSections.isNotEmpty)
       'extra_sections': extraSections
@@ -260,6 +288,10 @@ class DiscoverBooklist {
     this.covers = const <String>[],
     this.detailUrl = '',
     this.sourceId = '',
+    this.bookSourceId = '',
+    this.bookRef = '',
+    this.format = '',
+    this.size = '',
     this.imageHeaders = const <String, String>{},
   });
 
@@ -283,6 +315,10 @@ class DiscoverBooklist {
           .toList(growable: false),
       detailUrl: (json['detail_url'] as String? ?? '').trim(),
       sourceId: (json['source_id'] as String? ?? '').trim(),
+      bookSourceId: (json['book_source_id'] as String? ?? '').trim(),
+      bookRef: (json['book_ref'] as String? ?? '').trim(),
+      format: (json['format'] as String? ?? '').trim(),
+      size: (json['size'] as String? ?? '').trim(),
       imageHeaders: Map<String, String>.unmodifiable(imageHeaders),
     );
   }
@@ -293,6 +329,10 @@ class DiscoverBooklist {
   final List<String> covers;
   final String detailUrl;
   final String sourceId;
+  final String bookSourceId;
+  final String bookRef;
+  final String format;
+  final String size;
   final Map<String, String> imageHeaders;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -302,6 +342,10 @@ class DiscoverBooklist {
     if (covers.isNotEmpty) 'covers': covers,
     if (detailUrl.isNotEmpty) 'detail_url': detailUrl,
     if (sourceId.isNotEmpty) 'source_id': sourceId,
+    if (bookSourceId.isNotEmpty) 'book_source_id': bookSourceId,
+    if (bookRef.isNotEmpty) 'book_ref': bookRef,
+    if (format.isNotEmpty) 'format': format,
+    if (size.isNotEmpty) 'size': size,
     if (imageHeaders.isNotEmpty) 'image_headers': imageHeaders,
   };
 }

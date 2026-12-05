@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/book_sources/book_source_manager.dart';
 import '../../core/discover/discover_config.dart';
 import '../../core/discover/discover_models.dart';
 import '../../core/discover/discover_repository.dart';
@@ -96,8 +97,8 @@ class DiscoverController extends StateNotifier<DiscoverState> {
   int _requestSeq = 0;
 
   /// 仅加载当前规则配置快照（供设置页展示，不触发列表抓取）。
-  Future<void> ensureConfigLoaded() async {
-    if (state.snapshot != null) return;
+  Future<void> ensureConfigLoaded({bool force = false}) async {
+    if (!force && state.snapshot != null) return;
     final snapshot = await _repository.loadActiveConfig();
     if (!mounted) return;
     final preferredId = state.activeSourceId.isNotEmpty
@@ -329,7 +330,7 @@ final StateNotifierProvider<DiscoverController, DiscoverState>
 discoverControllerProvider =
     StateNotifierProvider<DiscoverController, DiscoverState>((ref) {
       final initialSourceId = ref.read(standaloneConfigProvider).discoverSourceId;
-      return DiscoverController(
+      final controller = DiscoverController(
         ref.watch(discoverRepositoryProvider),
         initialSourceId: initialSourceId,
         onSourceChanged: (sourceId) {
@@ -340,4 +341,8 @@ discoverControllerProvider =
           );
         },
       );
+      ref.listen<BookSourcesState>(bookSourceControllerProvider, (_, _) {
+        unawaited(controller.ensureConfigLoaded(force: true));
+      });
+      return controller;
     });

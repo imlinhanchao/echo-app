@@ -4,6 +4,9 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../api/models.dart';
+import '../book_sources/book_source_manager.dart';
+import '../book_sources/book_source_models.dart';
 import '../settings/standalone_config_store.dart';
 import '../tts/tts_model_catalog.dart';
 import 'discover_cache.dart';
@@ -29,6 +32,7 @@ class DiscoverRepository {
     required DiscoverConfigStore configStore,
     required DiscoverCacheStore cacheStore,
     required StandaloneConfig Function() readStandaloneConfig,
+    BookSourceManager? bookSourceManager,
     DiscoverParserRegistry? parsers,
     Future<String> Function()? loadBundledAsset,
     DateTime Function()? now,
@@ -37,6 +41,7 @@ class DiscoverRepository {
        _configStore = configStore,
        _cacheStore = cacheStore,
        _readStandaloneConfig = readStandaloneConfig,
+       _bookSourceManager = bookSourceManager,
        _parsers = parsers ?? DiscoverParserRegistry(),
        _loadBundledAsset =
            loadBundledAsset ?? (() async => kBundledDiscoverRulesJson),
@@ -47,6 +52,7 @@ class DiscoverRepository {
   final DiscoverConfigStore _configStore;
   final DiscoverCacheStore _cacheStore;
   final StandaloneConfig Function() _readStandaloneConfig;
+  final BookSourceManager? _bookSourceManager;
   final DiscoverParserRegistry _parsers;
   final Future<String> Function() _loadBundledAsset;
   final DateTime Function() _now;
@@ -70,21 +76,100 @@ class DiscoverRepository {
                   parsed.configVersion,
                 ) >
                 0) {
-              return bundled;
+              return _mergeBookSourceFeeds(bundled);
             }
           }
-          return DiscoverConfigSnapshot(
-            config: parsed,
-            origin: DiscoverConfigOrigin.remoteCache,
-            fetchedAt: stored.fetchedAt,
-            remoteUrl: stored.remoteUrl,
+          return _mergeBookSourceFeeds(
+            DiscoverConfigSnapshot(
+              config: parsed,
+              origin: DiscoverConfigOrigin.remoteCache,
+              fetchedAt: stored.fetchedAt,
+              remoteUrl: stored.remoteUrl,
+            ),
           );
         }
       } catch (_) {
         // 已缓存的远程规则若意外损坏，自动降级为内置规则。
       }
     }
-    return _loadBundledSnapshot();
+    return _mergeBookSourceFeeds(await _loadBundledSnapshot());
+  }
+
+  static const String _bookSourcePrefix = 'book_source:';
+
+  DiscoverConfigSnapshot _mergeBookSourceFeeds(
+    DiscoverConfigSnapshot snapshot,
+  ) {
+    final mgr = _bookSourceManager;
+    if (mgr == null || !mgr.isInitialized) return snapshot;
+    final capable = mgr.feedCapableSources;
+    if (capable.isEmpty) return snapshot;
+
+    final existingIds = <String>{
+      for (final s in snapshot.config.sources) s.id,
+    };
+    final dynamicSources = <DiscoverSourceConfig>[];
+    for (final src in capable) {
+      final syntheticId = '$_bookSourcePrefix${src.id}';
+      if (existingIds.contains(syntheticId)) continue;
+      final feedDefs = src.definition.feeds.isNotEmpty
+          ? src.definition.feeds
+          : const <BookSourceFeedConfig>[
+              BookSourceFeedConfig(
+                id: 'recommended',
+                title: 'Z-Recommended',
+                description: '基于当前 Z-Library 账号的个性化推荐',
+                authRequired: true,
+              ),
+              BookSourceFeedConfig(
+                id: 'most-popular',
+                title: 'Most Popular',
+                description: 'Z-Library 热门下载榜',
+                authRequired: true,
+              ),
+            ];
+      dynamicSources.add(
+        DiscoverSourceConfig(
+          id: syntheticId,
+          name: src.name,
+          description: src.definition.description,
+          enabled: true,
+          mode: 'json',
+          baseUrl: src.effectiveDomains.isNotEmpty
+              ? src.effectiveDomains.first
+              : 'https://book-source.local',
+          cacheTtlHours: 1,
+          imageHeaders: src.definition.effectiveImageHeaders,
+          feeds: feedDefs
+              .map(
+                (f) => DiscoverFeedConfig(
+                  id: f.id,
+                  title: f.title,
+                  kind: 'books',
+                  url: f.id,
+                ),
+              )
+              .toList(growable: false),
+        ),
+      );
+    }
+    if (dynamicSources.isEmpty) return snapshot;
+    final cfg = snapshot.config;
+    return DiscoverConfigSnapshot(
+      config: DiscoverRulesConfig(
+        schemaVersion: cfg.schemaVersion,
+        configVersion: cfg.configVersion,
+        configTtlHours: cfg.configTtlHours,
+        defaultSourceId: cfg.defaultSourceId,
+        sources: List<DiscoverSourceConfig>.unmodifiable(<DiscoverSourceConfig>[
+          ...cfg.sources,
+          ...dynamicSources,
+        ]),
+      ),
+      origin: snapshot.origin,
+      fetchedAt: snapshot.fetchedAt,
+      remoteUrl: snapshot.remoteUrl,
+    );
   }
 
   Future<DiscoverConfigSnapshot> _loadBundledSnapshot() async {
@@ -281,6 +366,65 @@ class DiscoverRepository {
       return _cachedResult(cached, source, isStale: false);
     }
 
+    if (source.id.startsWith(_bookSourcePrefix) && _bookSourceManager != null) {
+      final rawSourceId = source.id.substring(_bookSourcePrefix.length);
+      try {
+        final pageData = await _bookSourceManager.fetchFeed(
+          providerId: rawSourceId,
+          feedId: feed.id,
+          page: page,
+        );
+        final imageHeaders = source.effectiveImageHeaders;
+        final books = pageData.books
+            .map(
+              (b) => DiscoverBook(
+                title: b.title,
+                author: b.authors.join(' / '),
+                publisher: b.publisher,
+                year: b.year,
+                meta: <String>[
+                  if (b.format.isNotEmpty) b.format.toUpperCase(),
+                  if (b.size.isNotEmpty) b.size,
+                ].join(' · '),
+                summary: b.description,
+                isbn: b.isbn,
+                coverUrl: b.coverUrl,
+                detailUrl: b.sourceUrl,
+                sourceId: source.id,
+                bookSourceId: rawSourceId,
+                bookRef: b.ref,
+                format: b.format,
+                size: b.size,
+                imageHeaders: imageHeaders,
+              ),
+            )
+            .toList(growable: false);
+        final feedData = DiscoverFeedData(
+          sourceId: source.id,
+          feedId: feed.id,
+          title: feed.title,
+          kind: 'books',
+          books: books,
+          fetchedAt: now,
+          fromCache: false,
+        );
+        if (books.isNotEmpty) {
+          await _cacheStore.write(cacheKey, feedData);
+        }
+        return feedData;
+      } on ApiException catch (e) {
+        if (cached != null && !cached.isEmpty) {
+          return _cachedResult(cached, source, isStale: true);
+        }
+        throw DiscoverException(e.message);
+      } catch (e) {
+        if (cached != null && !cached.isEmpty) {
+          return _cachedResult(cached, source, isStale: true);
+        }
+        throw DiscoverException('加载书源推荐失败：$e');
+      }
+    }
+
     final pageSize = feed.pageSize > 0
         ? feed.pageSize
         : DiscoverConfigDefaults.defaultPageSize;
@@ -421,6 +565,36 @@ class DiscoverRepository {
     DiscoverBook book, {
     bool forceRefresh = false,
   }) async {
+    if (book.bookSourceId.isNotEmpty &&
+        book.bookRef.isNotEmpty &&
+        _bookSourceManager != null) {
+      try {
+        final detail = await _bookSourceManager.getBookDetail(
+          book.bookSourceId,
+          book.bookRef,
+        );
+        return book.mergeDetail(
+          DiscoverBook(
+            title: detail.title,
+            author: detail.authors.join(' / '),
+            publisher: detail.publisher,
+            year: detail.year,
+            summary: detail.description,
+            isbn: detail.isbn,
+            coverUrl: detail.coverUrl,
+            detailUrl: detail.sourceUrl,
+            sourceId: book.sourceId,
+            bookSourceId: book.bookSourceId,
+            bookRef: book.bookRef,
+            format: detail.format,
+            size: detail.size,
+            imageHeaders: book.imageHeaders,
+          ),
+        );
+      } catch (_) {
+        return book;
+      }
+    }
     final snapshot = await loadActiveConfig();
     final source = snapshot.config.sourceById(book.sourceId);
     final detailRule = source?.bookDetail;
@@ -654,5 +828,6 @@ final Provider<DiscoverRepository> discoverRepositoryProvider =
         configStore: ref.watch(discoverConfigStoreProvider),
         cacheStore: ref.watch(discoverCacheStoreProvider),
         readStandaloneConfig: () => ref.read(standaloneConfigProvider),
+        bookSourceManager: ref.watch(bookSourceControllerProvider.notifier),
       );
     });

@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/api/models.dart';
+import '../auth/auth_controller.dart';
 import '../../core/discover/discover_models.dart';
 import '../../core/discover/discover_repository.dart';
 import '../../design/book_cover.dart';
@@ -12,6 +14,7 @@ import '../../design/echo_buttons.dart';
 import '../../design/echo_metrics.dart';
 import '../../design/echo_surfaces.dart';
 import '../../design/echo_tokens.dart';
+import '../jobs/jobs_controller.dart';
 
 /// 打开荐书单本详情路由页：支持懒加载详情、按规则动态渲染扩展区块、按书名/ISBN 搜索或复制书名。
 Future<void> openDiscoverBookDetailPage(
@@ -72,15 +75,54 @@ class _DiscoverBookDetailPageState
     extends ConsumerState<DiscoverBookDetailPage> {
   late DiscoverBook _book = widget.book;
   bool _isLoadingDetail = false;
+  bool _isDownloading = false;
   String? _detailError;
 
   @override
   void initState() {
     super.initState();
-    if (_book.detailUrl.trim().isNotEmpty &&
+    if ((_book.detailUrl.trim().isNotEmpty ||
+            (_book.bookSourceId.trim().isNotEmpty &&
+                _book.bookRef.trim().isNotEmpty)) &&
         _book.sourceId.trim().isNotEmpty) {
       _isLoadingDetail = true;
       unawaited(_fetchDetail(fromInit: true));
+    }
+  }
+
+  Future<void> _downloadDirect() async {
+    if (_isDownloading ||
+        _book.bookSourceId.trim().isEmpty ||
+        _book.bookRef.trim().isEmpty) {
+      return;
+    }
+    setState(() => _isDownloading = true);
+    try {
+      await ref
+          .read(echoApiProvider)
+          .downloadBook(
+            provider: _book.bookSourceId.trim(),
+            ref: _book.bookRef.trim(),
+          );
+      await ref.read(jobsControllerProvider.notifier).refresh();
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text('已加入下载任务，可在「任务」页查看进度')),
+      );
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text('下载失败：$e')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isDownloading = false);
+      }
     }
   }
 
@@ -174,7 +216,19 @@ class _DiscoverBookDetailPageState
           ),
           child: Row(
             children: [
-              if (hasSearchButton) ...[
+              if (_book.bookSourceId.trim().isNotEmpty &&
+                  _book.bookRef.trim().isNotEmpty) ...[
+                Expanded(
+                  child: EchoPrimaryButton(
+                    key: const Key('discover_detail_download_button'),
+                    icon: Icons.download_rounded,
+                    label: _isDownloading ? '正在加入下载...' : '直接下载入库',
+                    onPressed: _isDownloading ? null : _downloadDirect,
+                  ),
+                ),
+                const SizedBox(width: EchoMetrics.space1),
+                copyButton,
+              ] else if (hasSearchButton) ...[
                 Expanded(
                   child: EchoPrimaryButton(
                     key: const Key('discover_detail_search_button'),
