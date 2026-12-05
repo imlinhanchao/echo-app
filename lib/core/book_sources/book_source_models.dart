@@ -1605,6 +1605,57 @@ class BookSourceSearchConfig {
   };
 }
 
+/// Declarative feed configuration (e.g. Z-Recommended, Most Popular) on a book source.
+class BookSourceFeedConfig {
+  const BookSourceFeedConfig({
+    required this.id,
+    required this.title,
+    this.description = '',
+    this.authRequired = false,
+    this.request = const BookSourceSearchRequestConfig(),
+    this.response,
+  });
+
+  factory BookSourceFeedConfig.fromJson(Map<String, dynamic> json) {
+    final reqRaw = json['request'];
+    final respRaw = json['response'];
+    final id = (json['id'] as String? ?? '').trim();
+    final title = (json['title'] as String? ?? '').trim();
+    return BookSourceFeedConfig(
+      id: id,
+      title: title.isEmpty ? id : title,
+      description: (json['description'] as String? ?? '').trim(),
+      authRequired: json['auth_required'] as bool? ?? false,
+      request: reqRaw is Map
+          ? BookSourceSearchRequestConfig.fromJson(
+              reqRaw.cast<String, dynamic>(),
+            )
+          : const BookSourceSearchRequestConfig(),
+      response: respRaw is Map
+          ? BookSourceSearchResponseConfig.fromJson(
+              respRaw.cast<String, dynamic>(),
+            )
+          : null,
+    );
+  }
+
+  final String id;
+  final String title;
+  final String description;
+  final bool authRequired;
+  final BookSourceSearchRequestConfig request;
+  final BookSourceSearchResponseConfig? response;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'id': id,
+    'title': title,
+    if (description.isNotEmpty) 'description': description,
+    if (authRequired) 'auth_required': true,
+    'request': request.toJson(),
+    if (response != null) 'response': response!.toJson(),
+  };
+}
+
 /// Optional book detail enrichment rule.
 class BookSourceDetailConfig {
   const BookSourceDetailConfig({
@@ -1822,6 +1873,7 @@ class BookSourceDefinition {
     this.download,
     this.opds,
     this.ebookApi,
+    this.feeds = const <BookSourceFeedConfig>[],
   });
 
   factory BookSourceDefinition.fromJson(
@@ -1854,6 +1906,17 @@ class BookSourceDefinition {
     final dlRaw = json['download'];
     final opdsRaw = json['opds'];
     final ebookApiRaw = json['ebook_api'];
+    final feedsRaw = json['feeds'];
+    final parsedFeeds = feedsRaw is List
+        ? feedsRaw
+              .whereType<Map>()
+              .map(
+                (e) =>
+                    BookSourceFeedConfig.fromJson(e.cast<String, dynamic>()),
+              )
+              .where((f) => f.id.isNotEmpty)
+              .toList(growable: false)
+        : const <BookSourceFeedConfig>[];
 
     return BookSourceDefinition(
       schemaVersion:
@@ -1900,6 +1963,7 @@ class BookSourceDefinition {
               ebookApiRaw.cast<String, dynamic>(),
             )
           : null,
+      feeds: List<BookSourceFeedConfig>.unmodifiable(parsedFeeds),
     );
   }
 
@@ -1923,6 +1987,7 @@ class BookSourceDefinition {
   final BookSourceDownloadConfig? download;
   final BookSourceOpdsConfig? opds;
   final BookSourceEbookApiConfig? ebookApi;
+  final List<BookSourceFeedConfig> feeds;
 
   Map<String, String> get effectiveImageHeaders {
     final out = <String, String>{...imageHeaders};
@@ -1958,6 +2023,8 @@ class BookSourceDefinition {
     if (auth != null) 'auth': auth!.toJson(),
     if (errors != null) 'errors': errors!.toJson(),
     if (search != null) 'search': search!.toJson(),
+    if (feeds.isNotEmpty)
+      'feeds': feeds.map((f) => f.toJson()).toList(growable: false),
     if (detail != null && detail!.isConfigured) 'detail': detail!.toJson(),
     if (download != null) 'download': download!.toJson(),
     if (opds != null) 'opds': opds!.toJson(),

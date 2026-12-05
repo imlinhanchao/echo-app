@@ -22,6 +22,18 @@ class OpdsBookSourceDriver implements BookSourceDriver {
   final Map<String, List<String>> _nextPageUrlCache = <String, List<String>>{};
 
   @override
+  Future<BookSourceSearchPage> fetchFeed(
+    ResolvedBookSource source,
+    String feedId, {
+    int page = 1,
+  }) {
+    throw const BookSourceException(
+      code: 'UNSUPPORTED',
+      message: 'OPDS 书源暂不支持推荐榜单',
+    );
+  }
+
+  @override
   Future<BookSourceSearchPage> search(
     ResolvedBookSource source,
     BookSourceSearchRequest request,

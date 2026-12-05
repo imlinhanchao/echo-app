@@ -321,6 +321,32 @@ class EbookApiClient {
     });
   }
 
+  /// `GET /v1/providers/{id}/feeds/{feed}`：获取书源推荐榜单（如 Z-Recommended）。
+  Future<SearchPageInfo> getFeed({
+    required String feedId,
+    String provider = 'zlib',
+    int page = 1,
+    String? credentialToken,
+  }) async {
+    _ensureConfigured();
+    final resolvedProvider = provider.trim().isEmpty ? 'zlib' : provider.trim();
+    final resolvedFeed = Uri.encodeComponent(feedId.trim());
+    final token =
+        credentialToken ??
+        (await _tokenStore?.read(resolvedProvider))?.credentialToken;
+    return _guard(() async {
+      final resp = await _dio.get<Map<String, dynamic>>(
+        '/v1/providers/$resolvedProvider/feeds/$resolvedFeed',
+        queryParameters: <String, dynamic>{if (page > 1) 'page': page},
+        options: Options(
+          headers: _authHeaders(providerToken: token),
+          receiveTimeout: const Duration(seconds: 95),
+        ),
+      );
+      return SearchPageInfo.fromJson(resp.data ?? const <String, dynamic>{});
+    });
+  }
+
   /// `GET /v1/providers/{id}/books/{ref}/download`：流式下载电子书到本地文件。
   Future<DownloadedBookFile> downloadBook({
     required String providerId,

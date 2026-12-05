@@ -64,33 +64,60 @@ class EbookApiBookSourceDriver implements BookSourceDriver {
         order: request.order,
         credentialToken: _providerToken(source),
       );
-      return BookSourceSearchPage(
-        books: res.books
-            .map(
-              (b) => BookSourceSearchBook(
-                provider: source.id,
-                ref: b.ref,
-                title: b.title,
-                authors: b.authors,
-                year: b.year,
-                publisher: b.publisher,
-                language: b.language,
-                format: b.format,
-                size: b.size,
-                isbn: b.isbn,
-                coverUrl: b.coverUrl,
-                description: b.description,
-                sourceUrl: b.sourceUrl,
-              ),
-            )
-            .toList(growable: false),
-        page: res.page,
-        totalPages: res.totalPages,
-        provider: source.id,
-      );
+      return _mapSearchPage(source, res);
     } on ApiException catch (e) {
       throw _mapApiException(e);
     }
+  }
+
+  @override
+  Future<BookSourceSearchPage> fetchFeed(
+    ResolvedBookSource source,
+    String feedId, {
+    int page = 1,
+  }) async {
+    final client = _clientFor(source);
+    try {
+      final res = await client.getFeed(
+        feedId: feedId,
+        provider: _remoteProvider(source),
+        page: page,
+        credentialToken: _providerToken(source),
+      );
+      return _mapSearchPage(source, res);
+    } on ApiException catch (e) {
+      throw _mapApiException(e);
+    }
+  }
+
+  BookSourceSearchPage _mapSearchPage(
+    ResolvedBookSource source,
+    SearchPageInfo res,
+  ) {
+    return BookSourceSearchPage(
+      books: res.books
+          .map(
+            (b) => BookSourceSearchBook(
+              provider: source.id,
+              ref: b.ref,
+              title: b.title,
+              authors: b.authors,
+              year: b.year,
+              publisher: b.publisher,
+              language: b.language,
+              format: b.format,
+              size: b.size,
+              isbn: b.isbn,
+              coverUrl: b.coverUrl,
+              description: b.description,
+              sourceUrl: b.sourceUrl,
+            ),
+          )
+          .toList(growable: false),
+      page: res.page,
+      totalPages: res.totalPages,
+      provider: source.id,
+    );
   }
 
   @override

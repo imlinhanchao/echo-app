@@ -38,6 +38,17 @@ abstract class BookSourceDriver {
   Future<BookSourceAccountStatus> verify(ResolvedBookSource source);
 
   Future<List<MirrorProbeResult>> probeDomains(ResolvedBookSource source);
+
+  Future<BookSourceSearchPage> fetchFeed(
+    ResolvedBookSource source,
+    String feedId, {
+    int page = 1,
+  }) {
+    throw const BookSourceException(
+      code: 'UNSUPPORTED',
+      message: '该书源不支持推荐榜单',
+    );
+  }
 }
 
 /// Shared streaming download, retry, stall protection, and filename hygiene

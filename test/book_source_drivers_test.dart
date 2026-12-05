@@ -1032,5 +1032,135 @@ void main() {
       expect(probes[1].ok, isTrue);
       expect(pool.isHealthyCached('probe_src', 'https://good.example.org'), isTrue);
     });
+
+    test('RuleBookSourceDriver & EbookApiBookSourceDriver fetchFeed 支持 Z-Recommended', () async {
+      final adapter = _ScriptedHttpAdapter((req) async {
+        if (req.options.uri.path == '/eapi/user/book/recommended') {
+          expect(req.options.headers['remix-userid'], '42');
+          expect(req.options.headers['remix-userkey'], 'secret-k');
+          return _jsonReply(<String, dynamic>{
+            'success': 1,
+            'books': <Map<String, dynamic>>[
+              <String, dynamic>{
+                'id': 9001,
+                'hash': 'abc123',
+                'title': 'Z-Recommended Book',
+                'author': 'Alice',
+                'extension': 'epub',
+                'cover': '/cover.jpg',
+              },
+            ],
+          });
+        }
+        if (req.options.uri.path == '/v1/providers/zlib/feeds/recommended') {
+          return _jsonReply(<String, dynamic>{
+            'provider': 'zlib',
+            'feed': 'recommended',
+            'books': <Map<String, dynamic>>[
+              <String, dynamic>{
+                'provider': 'zlib',
+                'ref': '9001:abc123',
+                'title': 'Z-Recommended API Book',
+                'authors': <String>['Bob'],
+                'format': 'epub',
+              },
+            ],
+            'page': 1,
+            'total_pages': 1,
+          });
+        }
+        return _textReply('Not Found', status: 404);
+      });
+      final dio = Dio()..httpClientAdapter = adapter;
+
+      // 1. RuleBookSourceDriver fetchFeed
+      final ruleDriver = RuleBookSourceDriver(
+        mirrorPool: MirrorPoolManager(dio: dio, delay: (_) async {}),
+        delay: (_) async {},
+        downloadRetryBaseDelay: Duration.zero,
+      );
+      final zlibRuleSrc = ResolvedBookSource(
+        definition: BookSourceDefinition.fromJson(<String, dynamic>{
+          'schema_version': 1,
+          'id': 'zlib',
+          'name': 'Z-Library',
+          'driver': 'rule',
+          'domains': <String>['https://z-lib.example'],
+          'auth': <String, dynamic>{
+            'required': true,
+            'inject': <String, dynamic>{
+              'same_origin_only': true,
+              'headers': <String, dynamic>{
+                'remix-userid': '{{cred.remix_userid}}',
+                'remix-userkey': '{{cred.remix_userkey}}',
+              },
+            },
+          },
+          'search': <String, dynamic>{
+            'request': <String, dynamic>{'method': 'POST', 'path': '/eapi/book/search'},
+            'response': <String, dynamic>{
+              'mode': 'json',
+              'items_path': 'books',
+              'vars': <String, dynamic>{
+                'id': <String, dynamic>{'path': 'id'},
+                'hash': <String, dynamic>{'path': 'hash'},
+              },
+              'fields': <String, dynamic>{
+                'ref': <String, dynamic>{'template': '{{vars.id}}:{{vars.hash}}'},
+                'title': <String, dynamic>{'path': 'title'},
+                'authors': <String, dynamic>{'path': 'author'},
+                'format': <String, dynamic>{'path': 'extension'},
+                'cover_url': <String, dynamic>{'path': 'cover', 'resolve_url': true},
+              },
+            },
+          },
+          'feeds': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'id': 'recommended',
+              'title': 'Z-Recommended',
+              'auth_required': true,
+              'request': <String, dynamic>{
+                'method': 'GET',
+                'path': '/eapi/user/book/recommended',
+              },
+            },
+          ],
+        }),
+        origin: BookSourceOrigin.local,
+        credentials: const BookSourceCredentials(
+          sourceId: 'zlib',
+          values: <String, String>{
+            'remix_userid': '42',
+            'remix_userkey': 'secret-k',
+          },
+        ),
+      );
+
+      final ruleFeed = await ruleDriver.fetchFeed(zlibRuleSrc, 'recommended');
+      expect(ruleFeed.books, hasLength(1));
+      expect(ruleFeed.books.single.ref, '9001:abc123');
+      expect(ruleFeed.books.single.title, 'Z-Recommended Book');
+
+      // 2. EbookApiBookSourceDriver fetchFeed
+      final apiDriver = EbookApiBookSourceDriver(
+        clientFactory: ({required String baseUrl, String apiKey = ''}) =>
+            EbookApiClient(baseUrl: baseUrl, apiKey: apiKey, dio: dio),
+      );
+      final eapiSrc = ResolvedBookSource(
+        definition: BookSourceDefinition.fromJson(<String, dynamic>{
+          'schema_version': 1,
+          'id': 'eapi_zlib',
+          'name': 'Z-Library API',
+          'driver': 'ebook_api',
+          'domains': <String>['http://127.0.0.1:8091'],
+          'ebook_api': <String, dynamic>{'remote_provider': 'zlib'},
+        }),
+        origin: BookSourceOrigin.local,
+      );
+      final apiFeed = await apiDriver.fetchFeed(eapiSrc, 'recommended');
+      expect(apiFeed.books, hasLength(1));
+      expect(apiFeed.books.single.title, 'Z-Recommended API Book');
+      expect(apiFeed.books.single.provider, 'eapi_zlib');
+    });
   });
 }

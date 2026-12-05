@@ -1018,6 +1018,58 @@ class BookSourceManager extends StateNotifier<BookSourcesState> {
     }
   }
 
+  /// 书源管理器是否已完成首次初始化加载。
+  bool get isInitialized => state.initialized;
+
+  /// 返回已启用且已就绪、支持推荐榜单的书源列表。
+  List<ResolvedBookSource> get feedCapableSources {
+    return state.enabledSources
+        .where((s) {
+          if (s.definition.feeds.isNotEmpty) {
+            return !s.requiresAuthForSearch || s.hasCredentials;
+          }
+          if (s.driver == BookSourceDriverType.ebookApi &&
+              s.effectiveDomains.isNotEmpty &&
+              (s.definition.ebookApi?.remoteProvider ?? 'zlib').trim() ==
+                  'zlib') {
+            return s.hasCredentials;
+          }
+          return false;
+        })
+        .toList(growable: false);
+  }
+
+  /// 获取指定书源的推荐榜单（如 Z-Recommended / Most Popular）。
+  Future<SearchPageInfo> fetchFeed({
+    required String providerId,
+    required String feedId,
+    int page = 1,
+  }) async {
+    await ensureLoaded();
+    final target = state.sourceById(providerId);
+    if (target == null || !target.isEnabled) {
+      throw const ApiException(
+        code: 'PROVIDER_NOT_FOUND',
+        message: '未找到或未启用该书源',
+      );
+    }
+    try {
+      final res = await _driverFor(target).fetchFeed(
+        target,
+        feedId,
+        page: page,
+      );
+      return SearchPageInfo(
+        books: res.books.map(_toSearchBook).toList(growable: false),
+        page: res.page,
+        totalPages: res.totalPages,
+        provider: target.id,
+      );
+    } on BookSourceException catch (e) {
+      throw _toApiException(e);
+    }
+  }
+
   Future<SearchBook> getBookDetail(
     String providerId,
     String ref, {

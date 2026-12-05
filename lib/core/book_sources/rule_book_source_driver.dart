@@ -60,10 +60,88 @@ class RuleBookSourceDriver implements BookSourceDriver {
     final pageSize = request.limit > 0
         ? request.limit
         : searchCfg.request.pageSize;
+    final cursorKey = '${source.id}|${request.query.trim()}|${request.filterSignature}';
+    return _executePagedBookList(
+      source: source,
+      requestCfg: searchCfg.request,
+      responseCfg: searchCfg.response,
+      filtersCfg: searchCfg.filters,
+      request: request,
+      query: request.query.trim(),
+      page: page,
+      pageSize: pageSize,
+      cursorKey: cursorKey,
+      injectAuth: source.hasCredentials,
+    );
+  }
+
+  @override
+  Future<BookSourceSearchPage> fetchFeed(
+    ResolvedBookSource source,
+    String feedId, {
+    int page = 1,
+  }) async {
+    final normalizedId = feedId.trim();
+    BookSourceFeedConfig? feedCfg;
+    for (final item in source.definition.feeds) {
+      if (item.id == normalizedId) {
+        feedCfg = item;
+        break;
+      }
+    }
+    if (feedCfg == null) {
+      throw BookSourceException(
+        code: 'UNSUPPORTED',
+        message: '书源「${source.name}」未配置榜单 $normalizedId',
+      );
+    }
+    if ((feedCfg.authRequired || source.definition.auth?.required == true) &&
+        !source.hasCredentials) {
+      throw BookSourceException(
+        code: 'PROVIDER_NOT_CONFIGURED',
+        message: '书源「${source.name}」需要先配置账号凭据才能获取 ${feedCfg.title}',
+      );
+    }
+    final responseCfg = feedCfg.response ?? source.definition.search?.response;
+    if (responseCfg == null) {
+      throw BookSourceException(
+        code: 'UNSUPPORTED',
+        message: '书源「${source.name}」的榜单 $normalizedId 缺少响应解析规则',
+      );
+    }
+    final resolvedPage = page < 1 ? 1 : page;
+    final pageSize = feedCfg.request.pageSize > 0
+        ? feedCfg.request.pageSize
+        : 20;
+    return _executePagedBookList(
+      source: source,
+      requestCfg: feedCfg.request,
+      responseCfg: responseCfg,
+      filtersCfg: const BookSourceFiltersConfig(),
+      request: BookSourceSearchRequest(query: '', page: resolvedPage, limit: pageSize),
+      query: '',
+      page: resolvedPage,
+      pageSize: pageSize,
+      cursorKey: '${source.id}|feed|$normalizedId',
+      injectAuth: source.hasCredentials,
+    );
+  }
+
+  Future<BookSourceSearchPage> _executePagedBookList({
+    required ResolvedBookSource source,
+    required BookSourceSearchRequestConfig requestCfg,
+    required BookSourceSearchResponseConfig responseCfg,
+    required BookSourceFiltersConfig filtersCfg,
+    required BookSourceSearchRequest request,
+    required String query,
+    required int page,
+    required int pageSize,
+    required String cursorKey,
+    required bool injectAuth,
+  }) async {
     final offset = (page - 1) * pageSize;
 
-    final pagination = searchCfg.response.pagination;
-    final cursorKey = '${source.id}|${request.query.trim()}|${request.filterSignature}';
+    final pagination = responseCfg.pagination;
     String? cursorValue;
     if (page > 1 && pagination.cursorParam.isNotEmpty) {
       cursorValue = _cursorCache[cursorKey]?[page];
@@ -80,18 +158,18 @@ class RuleBookSourceDriver implements BookSourceDriver {
     final randCache = <String, String>{};
     final result = await _executeWithMirrorFailover(
       source,
-      injectAuth: source.hasCredentials,
+      injectAuth: injectAuth,
       buildRequest: (origin) {
         final ctx = _baseContext(
           source,
           origin: origin,
-          query: request.query.trim(),
+          query: query,
           page: page,
           limit: pageSize,
           offset: offset,
         );
         final queryPairs = <MapEntry<String, String>>[];
-        for (final entry in searchCfg.request.query.entries) {
+        for (final entry in requestCfg.query.entries) {
           final v = _extractor.renderTemplate(
             entry.value,
             ctx,
@@ -108,9 +186,9 @@ class RuleBookSourceDriver implements BookSourceDriver {
         }
 
         final bodyPairs = <MapEntry<String, String>>[];
-        if (searchCfg.request.method != 'GET' &&
-            searchCfg.request.contentType == 'form') {
-          for (final entry in searchCfg.request.body.entries) {
+        if (requestCfg.method != 'GET' &&
+            requestCfg.contentType == 'form') {
+          for (final entry in requestCfg.body.entries) {
             final rendered = _extractor
                 .renderTemplateObject(entry.value, ctx, randCache: randCache)
                 ?.toString() ??
@@ -119,35 +197,35 @@ class RuleBookSourceDriver implements BookSourceDriver {
           }
           _appendFilters(
             bodyPairs,
-            searchCfg.filters,
+            filtersCfg,
             request,
           );
         } else {
           _appendFilters(
             queryPairs,
-            searchCfg.filters,
+            filtersCfg,
             request,
           );
         }
 
         final headers = _renderHeaders(
-          searchCfg.request.headers,
+          requestCfg.headers,
           ctx,
           randCache: randCache,
         );
 
         Object? encodedBody;
         String? contentType;
-        if (searchCfg.request.method != 'GET' &&
-            searchCfg.request.method != 'HEAD') {
-          if (searchCfg.request.contentType == 'form') {
+        if (requestCfg.method != 'GET' &&
+            requestCfg.method != 'HEAD') {
+          if (requestCfg.contentType == 'form') {
             encodedBody = _encodePairs(bodyPairs);
             contentType = 'application/x-www-form-urlencoded';
-          } else if (searchCfg.request.contentType == 'json' &&
-              searchCfg.request.body.isNotEmpty) {
+          } else if (requestCfg.contentType == 'json' &&
+              requestCfg.body.isNotEmpty) {
             encodedBody = jsonEncode(
               _extractor.renderTemplateObject(
-                searchCfg.request.body,
+                requestCfg.body,
                 ctx,
                 randCache: randCache,
               ),
@@ -156,14 +234,14 @@ class RuleBookSourceDriver implements BookSourceDriver {
           }
         }
 
-        final rawTarget = searchCfg.request.url.isNotEmpty
+        final rawTarget = requestCfg.url.isNotEmpty
             ? _extractor.renderTemplate(
-                searchCfg.request.url,
+                requestCfg.url,
                 ctx,
                 randCache: randCache,
               )
             : _extractor.renderTemplate(
-                searchCfg.request.path,
+                requestCfg.path,
                 ctx,
                 randCache: randCache,
               );
@@ -171,7 +249,7 @@ class RuleBookSourceDriver implements BookSourceDriver {
         final fullUrl = _appendQueryPairs(resolvedUrl, queryPairs);
 
         return _BuiltHttpCall(
-          method: searchCfg.request.method,
+          method: requestCfg.method,
           url: fullUrl,
           headers: headers,
           body: encodedBody,
@@ -180,7 +258,6 @@ class RuleBookSourceDriver implements BookSourceDriver {
       },
     );
 
-    final responseCfg = searchCfg.response;
     final items = _extractor.extractItems(
       result.bodyText,
       mode: responseCfg.mode,
