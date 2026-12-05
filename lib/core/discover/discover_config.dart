@@ -729,6 +729,22 @@ class DiscoverSourceConfig {
   final DiscoverDetailConfig? booklistDetail;
   final DiscoverBookDetailConfig? bookDetail;
 
+  DiscoverSourceConfig copyWith({bool? enabled}) => DiscoverSourceConfig(
+    id: id,
+    name: name,
+    description: description,
+    enabled: enabled ?? this.enabled,
+    mode: mode,
+    baseUrl: baseUrl,
+    cacheTtlHours: cacheTtlHours,
+    minRequestIntervalMs: minRequestIntervalMs,
+    headers: headers,
+    imageHeaders: imageHeaders,
+    feeds: feeds,
+    booklistDetail: booklistDetail,
+    bookDetail: bookDetail,
+  );
+
   /// 图片加载请求头：保留 `imageHeaders`，并在缺失 UA 时自动补齐 `headers` 中的 `User-Agent`。
   Map<String, String> get effectiveImageHeaders {
     final out = <String, String>{...imageHeaders};

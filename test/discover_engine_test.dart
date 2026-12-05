@@ -1021,6 +1021,11 @@ void main() {
       await tester.tap(find.byKey(const Key('discover_config_reset_button')));
       await tester.pumpAndSettle();
 
+      await tester.drag(
+        find.byKey(const Key('discover_settings_page')),
+        const Offset(0, 400),
+      );
+      await tester.pumpAndSettle();
       expect(find.text('内置默认规则'), findsOneWidget);
       expect(find.text('v2026.12.05.1'), findsOneWidget);
     });
@@ -2248,6 +2253,60 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets('DiscoverSettingsPage 支持单独开关各个荐书源并实时生效', (tester) async {
+      final cfgStorage = MemoryStandaloneConfigStorage(
+        const StandaloneConfig(discoverConfigUrl: ''),
+      );
+      StandaloneConfigStore.setForTest(
+        const StandaloneConfig(discoverConfigUrl: ''),
+        storage: cfgStorage,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            standaloneConfigStorageProvider.overrideWithValue(cfgStorage),
+            discoverConfigStoreProvider.overrideWithValue(
+              _dualSourceConfigStore(),
+            ),
+            discoverCacheStoreProvider.overrideWithValue(
+              MemoryDiscoverCacheStore(),
+            ),
+            discoverDioProvider.overrideWithValue(
+              Dio()
+                ..httpClientAdapter = _RawRouterAdapter(
+                  (_) => (status: 404, body: '', headers: null),
+                ),
+            ),
+          ],
+          child: MaterialApp(
+            theme: buildEchoTheme(Brightness.dark, darkTokens),
+            home: const DiscoverSettingsPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final tstrsSwitchFinder = find.byKey(
+        const Key('discover_source_switch_tstrs'),
+      );
+      expect(tstrsSwitchFinder, findsOneWidget);
+      expect(tester.widget<Switch>(tstrsSwitchFinder).value, isTrue);
+
+      await tester.ensureVisible(tstrsSwitchFinder);
+      await tester.pumpAndSettle();
+      await tester.tap(tstrsSwitchFinder);
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<Switch>(tstrsSwitchFinder).value, isFalse);
+      final updatedCfg = await cfgStorage.read();
+      expect(updatedCfg.disabledDiscoverSourceIds, contains('tstrs'));
+
+      await tester.tap(tstrsSwitchFinder);
+      await tester.pumpAndSettle();
+      expect(tester.widget<Switch>(tstrsSwitchFinder).value, isTrue);
+    });
   });
 }
 

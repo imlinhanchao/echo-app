@@ -128,6 +128,7 @@ class _DiscoverSettingsPageState extends ConsumerState<DiscoverSettingsPage> {
     final textTheme = Theme.of(context).textTheme;
     final state = ref.watch(discoverControllerProvider);
     final snapshot = state.snapshot;
+    final allSources = snapshot?.config.sources ?? const [];
     final enabledSources = snapshot?.config.enabledSources ?? const [];
     final busy = state.isUpdatingConfig;
 
@@ -262,6 +263,97 @@ class _DiscoverSettingsPageState extends ConsumerState<DiscoverSettingsPage> {
                 ],
               ),
             ),
+            if (allSources.isNotEmpty) ...[
+              const SizedBox(height: EchoMetrics.space2),
+              Container(
+                padding: const EdgeInsets.all(EchoMetrics.space3),
+                decoration: echoElevatedCardDecoration(context, radius: 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '荐书源开关',
+                      style: textTheme.titleMedium?.copyWith(
+                        color: tokens.textPrimary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '可按需单独开启或关闭各个荐书源，关闭后将不再在发现页展示。',
+                      style: textTheme.bodySmall?.copyWith(
+                        color: tokens.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    for (var i = 0; i < allSources.length; i++) ...[
+                      if (i > 0)
+                        Divider(
+                          height: 12,
+                          color: tokens.textSecondary.withValues(alpha: 0.14),
+                        ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        allSources[i].name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: textTheme.bodyMedium?.copyWith(
+                                          color: tokens.textPrimary,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      '${allSources[i].feeds.length} 频道',
+                                      style: textTheme.labelSmall?.copyWith(
+                                        color: tokens.textSecondary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                if (allSources[i].description.isNotEmpty) ...[
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    allSources[i].description,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: textTheme.bodySmall?.copyWith(
+                                      color: tokens.textSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Switch.adaptive(
+                            key: Key(
+                              'discover_source_switch_${allSources[i].id}',
+                            ),
+                            value: allSources[i].enabled,
+                            onChanged: (enabled) => ref
+                                .read(standaloneConfigProvider.notifier)
+                                .setDiscoverSourceEnabled(
+                                  allSources[i].id,
+                                  enabled,
+                                ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
           ],
         ),
       ),

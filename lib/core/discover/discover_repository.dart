@@ -100,71 +100,75 @@ class DiscoverRepository {
   DiscoverConfigSnapshot _mergeBookSourceFeeds(
     DiscoverConfigSnapshot snapshot,
   ) {
+    final disabledIds =
+        _readStandaloneConfig().disabledDiscoverSourceIds.toSet();
     final mgr = _bookSourceManager;
-    if (mgr == null || !mgr.isInitialized) return snapshot;
-    final capable = mgr.feedCapableSources;
-    if (capable.isEmpty) return snapshot;
-
-    final existingIds = <String>{
-      for (final s in snapshot.config.sources) s.id,
-    };
     final dynamicSources = <DiscoverSourceConfig>[];
-    for (final src in capable) {
-      final syntheticId = '$_bookSourcePrefix${src.id}';
-      if (existingIds.contains(syntheticId)) continue;
-      final feedDefs = src.definition.feeds.isNotEmpty
-          ? src.definition.feeds
-          : const <BookSourceFeedConfig>[
-              BookSourceFeedConfig(
-                id: 'recommended',
-                title: 'Z-Recommended',
-                description: '基于当前 Z-Library 账号的个性化推荐',
-                authRequired: true,
-              ),
-              BookSourceFeedConfig(
-                id: 'most-popular',
-                title: 'Most Popular',
-                description: 'Z-Library 热门下载榜',
-                authRequired: true,
-              ),
-            ];
-      dynamicSources.add(
-        DiscoverSourceConfig(
-          id: syntheticId,
-          name: src.name,
-          description: src.definition.description,
-          enabled: true,
-          mode: 'json',
-          baseUrl: src.effectiveDomains.isNotEmpty
-              ? src.effectiveDomains.first
-              : 'https://book-source.local',
-          cacheTtlHours: 1,
-          imageHeaders: src.definition.effectiveImageHeaders,
-          feeds: feedDefs
-              .map(
-                (f) => DiscoverFeedConfig(
-                  id: f.id,
-                  title: f.title,
-                  kind: 'books',
-                  url: f.id,
+    if (mgr != null && mgr.isInitialized) {
+      final capable = mgr.feedCapableSources;
+      final existingIds = <String>{
+        for (final s in snapshot.config.sources) s.id,
+      };
+      for (final src in capable) {
+        final syntheticId = '$_bookSourcePrefix${src.id}';
+        if (existingIds.contains(syntheticId)) continue;
+        final feedDefs = src.definition.feeds.isNotEmpty
+            ? src.definition.feeds
+            : const <BookSourceFeedConfig>[
+                BookSourceFeedConfig(
+                  id: 'recommended',
+                  title: 'Z-Recommended',
+                  description: '基于当前 Z-Library 账号的个性化推荐',
+                  authRequired: true,
                 ),
-              )
-              .toList(growable: false),
-        ),
-      );
+                BookSourceFeedConfig(
+                  id: 'most-popular',
+                  title: 'Most Popular',
+                  description: 'Z-Library 热门下载榜',
+                  authRequired: true,
+                ),
+              ];
+        dynamicSources.add(
+          DiscoverSourceConfig(
+            id: syntheticId,
+            name: src.name,
+            description: src.definition.description,
+            enabled: true,
+            mode: 'json',
+            baseUrl: src.effectiveDomains.isNotEmpty
+                ? src.effectiveDomains.first
+                : 'https://book-source.local',
+            cacheTtlHours: 1,
+            imageHeaders: src.definition.effectiveImageHeaders,
+            feeds: feedDefs
+                .map(
+                  (f) => DiscoverFeedConfig(
+                    id: f.id,
+                    title: f.title,
+                    kind: 'books',
+                    url: f.id,
+                  ),
+                )
+                .toList(growable: false),
+          ),
+        );
+      }
     }
-    if (dynamicSources.isEmpty) return snapshot;
+    if (dynamicSources.isEmpty && disabledIds.isEmpty) return snapshot;
     final cfg = snapshot.config;
+    final combined = <DiscoverSourceConfig>[
+      ...cfg.sources,
+      ...dynamicSources,
+    ].map(
+      (s) => disabledIds.contains(s.id) ? s.copyWith(enabled: false) : s,
+    );
     return DiscoverConfigSnapshot(
       config: DiscoverRulesConfig(
         schemaVersion: cfg.schemaVersion,
         configVersion: cfg.configVersion,
         configTtlHours: cfg.configTtlHours,
         defaultSourceId: cfg.defaultSourceId,
-        sources: List<DiscoverSourceConfig>.unmodifiable(<DiscoverSourceConfig>[
-          ...cfg.sources,
-          ...dynamicSources,
-        ]),
+        sources: List<DiscoverSourceConfig>.unmodifiable(combined),
       ),
       origin: snapshot.origin,
       fetchedAt: snapshot.fetchedAt,

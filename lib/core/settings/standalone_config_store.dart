@@ -26,6 +26,7 @@ class StandaloneConfig {
     this.keepScreenOnWhileReading = true,
     this.discoverConfigUrl = DiscoverConfigDefaults.defaultRemoteUrl,
     this.discoverSourceId = '',
+    this.disabledDiscoverSourceIds = const <String>[],
     this.updateMirrorMode = 'auto',
     this.customUpdateMirrorPrefix = '',
     this.activeTranslationModelId = TranslationModelCatalog.defaultModelId,
@@ -73,6 +74,12 @@ class StandaloneConfig {
           json['keep_screen_on_while_reading'] as bool? ?? true,
       discoverConfigUrl: discoverConfigUrl,
       discoverSourceId: (json['discover_source_id'] as String? ?? '').trim(),
+      disabledDiscoverSourceIds: List<String>.unmodifiable(
+        (json['disabled_discover_source_ids'] as List<dynamic>? ??
+                const <dynamic>[])
+            .map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty),
+      ),
       updateMirrorMode: (json['update_mirror_mode'] as String? ?? 'auto').trim(),
       customUpdateMirrorPrefix:
           (json['custom_update_mirror_prefix'] as String? ?? '').trim(),
@@ -110,6 +117,7 @@ class StandaloneConfig {
   final bool keepScreenOnWhileReading;
   final String discoverConfigUrl;
   final String discoverSourceId;
+  final List<String> disabledDiscoverSourceIds;
   final String updateMirrorMode;
   final String customUpdateMirrorPrefix;
   final String activeTranslationModelId;
@@ -139,6 +147,8 @@ class StandaloneConfig {
     'keep_screen_on_while_reading': keepScreenOnWhileReading,
     'discover_config_url': discoverConfigUrl,
     'discover_source_id': discoverSourceId,
+    if (disabledDiscoverSourceIds.isNotEmpty)
+      'disabled_discover_source_ids': disabledDiscoverSourceIds,
     'update_mirror_mode': updateMirrorMode,
     'custom_update_mirror_prefix': customUpdateMirrorPrefix,
     'active_translation_model_id': activeTranslationModelId,
@@ -164,6 +174,7 @@ class StandaloneConfig {
     bool? keepScreenOnWhileReading,
     String? discoverConfigUrl,
     String? discoverSourceId,
+    List<String>? disabledDiscoverSourceIds,
     String? updateMirrorMode,
     String? customUpdateMirrorPrefix,
     String? activeTranslationModelId,
@@ -190,6 +201,8 @@ class StandaloneConfig {
           keepScreenOnWhileReading ?? this.keepScreenOnWhileReading,
       discoverConfigUrl: discoverConfigUrl ?? this.discoverConfigUrl,
       discoverSourceId: discoverSourceId ?? this.discoverSourceId,
+      disabledDiscoverSourceIds:
+          disabledDiscoverSourceIds ?? this.disabledDiscoverSourceIds,
       updateMirrorMode: updateMirrorMode ?? this.updateMirrorMode,
       customUpdateMirrorPrefix:
           customUpdateMirrorPrefix ?? this.customUpdateMirrorPrefix,
@@ -389,6 +402,22 @@ class StandaloneConfigController extends StateNotifier<StandaloneConfig> {
 
   Future<void> setDiscoverSourceId(String sourceId) =>
       _commit(state.copyWith(discoverSourceId: sourceId.trim()));
+
+  Future<void> setDiscoverSourceEnabled(String sourceId, bool enabled) {
+    final normalized = sourceId.trim();
+    if (normalized.isEmpty) return Future<void>.value();
+    final next = List<String>.of(state.disabledDiscoverSourceIds);
+    if (enabled) {
+      next.removeWhere((id) => id == normalized);
+    } else if (!next.contains(normalized)) {
+      next.add(normalized);
+    }
+    return _commit(
+      state.copyWith(
+        disabledDiscoverSourceIds: List<String>.unmodifiable(next),
+      ),
+    );
+  }
 
   Future<void> setUpdateMirrorMode(String modeId) =>
       _commit(state.copyWith(updateMirrorMode: modeId.trim()));

@@ -104,9 +104,11 @@ class DiscoverController extends StateNotifier<DiscoverState> {
     final preferredId = state.activeSourceId.isNotEmpty
         ? state.activeSourceId
         : _initialSourceId;
+    final matchedPreferred = snapshot.config.sourceById(preferredId);
     final source =
-        snapshot.config.sourceById(preferredId) ??
-        snapshot.config.resolveDefaultSource();
+        (matchedPreferred != null && matchedPreferred.enabled)
+        ? matchedPreferred
+        : snapshot.config.resolveDefaultSource();
     final feed = source == null || source.feeds.isEmpty
         ? null
         : (source.feedById(state.activeFeedId) ?? source.feeds.first);
@@ -115,6 +117,31 @@ class DiscoverController extends StateNotifier<DiscoverState> {
       activeSourceId: source?.id ?? '',
       activeFeedId: feed?.id ?? '',
     );
+  }
+
+  /// 在单个荐书源开关变更后刷新配置；若当前活跃源被禁用则自动切到下一个可用源。
+  Future<void> reloadAfterSourceToggle() async {
+    final prevActiveId = state.activeSourceId;
+    final snapshot = await _repository.loadActiveConfig();
+    if (!mounted) return;
+    final matched = snapshot.config.sourceById(prevActiveId);
+    final stillActive = matched != null && matched.enabled;
+    final source = stillActive ? matched : snapshot.config.resolveDefaultSource();
+    final feed = source == null || source.feeds.isEmpty
+        ? null
+        : (source.feedById(state.activeFeedId) ?? source.feeds.first);
+    final switched = (source?.id ?? '') != prevActiveId;
+    state = state.copyWith(
+      snapshot: snapshot,
+      activeSourceId: source?.id ?? '',
+      activeFeedId: feed?.id ?? '',
+      clearFeedData: switched || source == null,
+      isLoading: switched && _feedLoaded && source != null && feed != null,
+      clearError: true,
+    );
+    if (switched && _feedLoaded && source != null && feed != null) {
+      await _fetchFeed(source.id, feed.id, forceRefresh: false);
+    }
   }
 
   /// 首次进入时幂等加载默认规则与首屏榜单。
@@ -343,6 +370,14 @@ discoverControllerProvider =
       );
       ref.listen<BookSourcesState>(bookSourceControllerProvider, (_, _) {
         unawaited(controller.ensureConfigLoaded(force: true));
+      });
+      ref.listen<StandaloneConfig>(standaloneConfigProvider, (prev, next) {
+        if (!listEquals(
+          prev?.disabledDiscoverSourceIds,
+          next.disabledDiscoverSourceIds,
+        )) {
+          unawaited(controller.reloadAfterSourceToggle());
+        }
       });
       return controller;
     });
