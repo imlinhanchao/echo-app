@@ -347,6 +347,36 @@ class EbookApiClient {
     });
   }
 
+  /// `GET /v1/providers/{id}/books/{ref}`：获取单本图书详情。
+  Future<SearchBook> getBookDetail({
+    required String providerId,
+    required String ref,
+    String? credentialToken,
+  }) async {
+    _ensureConfigured();
+    final resolvedProvider = providerId.trim().isEmpty
+        ? 'zlib'
+        : providerId.trim();
+    final encodedRef = Uri.encodeComponent(ref.trim());
+    final token =
+        credentialToken ??
+        (await _tokenStore?.read(resolvedProvider))?.credentialToken;
+    return _guard(() async {
+      final resp = await _dio.get<Map<String, dynamic>>(
+        '/v1/providers/$resolvedProvider/books/$encodedRef',
+        options: Options(
+          headers: _authHeaders(providerToken: token),
+          receiveTimeout: const Duration(seconds: 95),
+        ),
+      );
+      final bookMap = resp.data?['book'];
+      if (bookMap is Map) {
+        return SearchBook.fromJson(bookMap.cast<String, dynamic>());
+      }
+      return SearchBook.fromJson(resp.data ?? const <String, dynamic>{});
+    });
+  }
+
   /// `GET /v1/providers/{id}/books/{ref}/similar`：基于指定图书获取相似推荐（Z-Recommended）。
   Future<SearchPageInfo> getSimilarBooks({
     required String providerId,

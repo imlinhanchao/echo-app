@@ -114,27 +114,29 @@ class EbookApiBookSourceDriver implements BookSourceDriver {
   ) {
     return BookSourceSearchPage(
       books: res.books
-          .map(
-            (b) => BookSourceSearchBook(
-              provider: source.id,
-              ref: b.ref,
-              title: b.title,
-              authors: b.authors,
-              year: b.year,
-              publisher: b.publisher,
-              language: b.language,
-              format: b.format,
-              size: b.size,
-              isbn: b.isbn,
-              coverUrl: b.coverUrl,
-              description: b.description,
-              sourceUrl: b.sourceUrl,
-            ),
-          )
+          .map((b) => _mapBook(source, b))
           .toList(growable: false),
       page: res.page,
       totalPages: res.totalPages,
       provider: source.id,
+    );
+  }
+
+  BookSourceSearchBook _mapBook(ResolvedBookSource source, SearchBook b) {
+    return BookSourceSearchBook(
+      provider: source.id,
+      ref: b.ref,
+      title: b.title,
+      authors: b.authors,
+      year: b.year,
+      publisher: b.publisher,
+      language: b.language,
+      format: b.format,
+      size: b.size,
+      isbn: b.isbn,
+      coverUrl: b.coverUrl,
+      description: b.description,
+      sourceUrl: b.sourceUrl,
     );
   }
 
@@ -144,8 +146,18 @@ class EbookApiBookSourceDriver implements BookSourceDriver {
     String ref, {
     BookSourceSearchBook? baseBook,
   }) async {
-    return baseBook ??
-        BookSourceSearchBook(ref: ref, title: ref, provider: source.id);
+    final client = _clientFor(source);
+    try {
+      final detail = await client.getBookDetail(
+        providerId: _remoteProvider(source),
+        ref: ref,
+        credentialToken: _providerToken(source),
+      );
+      return _mapBook(source, detail);
+    } on ApiException catch (e) {
+      if (baseBook != null) return baseBook;
+      throw _mapApiException(e);
+    }
   }
 
   @override

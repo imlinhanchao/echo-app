@@ -1049,6 +1049,22 @@ void main() {
             ],
           });
         }
+        if (req.options.uri.path == '/v1/providers/zlib/books/116889307%3A1ac629') {
+          return _jsonReply(<String, dynamic>{
+            'book': <String, dynamic>{
+              'provider': 'zlib',
+              'ref': '116889307:1ac629',
+              'title': 'Gatsby',
+              'authors': <String>['Jane Crowther'],
+              'publisher': 'HarperCollins UK',
+              'year': '2025',
+              'isbn': '9780008672652',
+              'description': 'A detailed overview of Gatsby.',
+              'format': 'epub',
+              'size': '1.2 MB',
+            },
+          });
+        }
         if (req.options.uri.path == '/v1/providers/zlib/books/116889307%3A1ac629/similar') {
           return _jsonReply(<String, dynamic>{
             'provider': 'zlib',
@@ -1201,6 +1217,12 @@ void main() {
       final apiSimilar = await apiDriver.getSimilarBooks(eapiSrc, '116889307:1ac629');
       expect(apiSimilar, hasLength(1));
       expect(apiSimilar.single.title, 'City of Night Birds API');
+
+      final apiDetail = await apiDriver.getBookDetail(eapiSrc, '116889307:1ac629');
+      expect(apiDetail.publisher, 'HarperCollins UK');
+      expect(apiDetail.authors, <String>['Jane Crowther']);
+      expect(apiDetail.description, 'A detailed overview of Gatsby.');
+      expect(apiDetail.isbn, '9780008672652');
     });
   });
 }
