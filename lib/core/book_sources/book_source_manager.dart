@@ -1021,25 +1021,31 @@ class BookSourceManager extends StateNotifier<BookSourcesState> {
   /// 书源管理器是否已完成首次初始化加载。
   bool get isInitialized => state.initialized;
 
-  /// 返回已启用且已就绪、支持推荐榜单的书源列表。
+  /// 返回已启用且已就绪、支持推荐榜单的书源列表（优先排列当前活跃搜书源）。
   List<ResolvedBookSource> get feedCapableSources {
-    return state.enabledSources
+    final activeId = state.activeSourceId;
+    final list = state.enabledSources
         .where((s) {
+          if (s.driver == BookSourceDriverType.ebookApi &&
+              s.effectiveDomains.isNotEmpty &&
+              (s.definition.ebookApi?.remoteProvider ?? 'zlib').trim() ==
+                  'zlib') {
+            return true;
+          }
           if (s.definition.feeds.isNotEmpty) {
             return !s.requiresAuthForSearch || s.hasCredentials;
           }
           if (s.id == 'zlib') {
             return !s.requiresAuthForSearch || s.hasCredentials;
           }
-          if (s.driver == BookSourceDriverType.ebookApi &&
-              s.effectiveDomains.isNotEmpty &&
-              (s.definition.ebookApi?.remoteProvider ?? 'zlib').trim() ==
-                  'zlib') {
-            return s.hasCredentials;
-          }
           return false;
         })
         .toList(growable: false);
+    if (list.length <= 1 || activeId.isEmpty) return list;
+    return <ResolvedBookSource>[
+      ...list.where((s) => s.id == activeId),
+      ...list.where((s) => s.id != activeId),
+    ];
   }
 
   /// 判断指定书源是否支持「以书荐书 / 相似图书推荐」。
