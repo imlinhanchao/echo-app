@@ -686,7 +686,7 @@ class _BookDetailPageState extends ConsumerState<BookDetailPage> {
                     EchoGroupedCard(
                       dividerIndent: 16,
                       children: [
-                        for (final chapter in _chapters.take(6))
+                        for (final chapter in _chapters)
                           ListTile(
                             key: Key('detail_chapter_${chapter.index}'),
                             dense: true,
@@ -729,16 +729,6 @@ class _BookDetailPageState extends ConsumerState<BookDetailPage> {
                                 _openReader(chapterIndex: chapter.index),
                           ),
                       ],
-                    ),
-                  if (_chapters.length > 6)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 10, left: 4),
-                      child: Text(
-                        '共 ${_chapters.length} 章，进入阅读器可查看完整目录',
-                        style: textTheme.labelSmall?.copyWith(
-                          color: tokens.textDisabled,
-                        ),
-                      ),
                     ),
                 ],
               ),
