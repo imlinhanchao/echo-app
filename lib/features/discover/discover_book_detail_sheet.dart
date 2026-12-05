@@ -5,7 +5,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/models.dart';
+import '../../core/book_sources/book_source_manager.dart';
 import '../auth/auth_controller.dart';
+import 'similar_books_page.dart';
 import '../../core/discover/discover_models.dart';
 import '../../core/discover/discover_repository.dart';
 import '../../design/book_cover.dart';
@@ -226,6 +228,24 @@ class _DiscoverBookDetailPageState
                     onPressed: _isDownloading ? null : _downloadDirect,
                   ),
                 ),
+                if (ref
+                    .read(bookSourceControllerProvider.notifier)
+                    .supportsSimilarBooks(_book.bookSourceId.trim())) ...[
+                  const SizedBox(width: EchoMetrics.spaceHalf),
+                  IconButton(
+                    key: const Key('discover_detail_similar_button'),
+                    tooltip: 'Z-Recommended 相似推荐',
+                    onPressed: () => openSimilarBooksPage(
+                      context,
+                      providerId: _book.bookSourceId.trim(),
+                      seedRef: _book.bookRef.trim(),
+                      seedTitle: _book.title,
+                      seedAuthor: _book.author,
+                      imageHeaders: _book.imageHeaders,
+                    ),
+                    icon: const Icon(Icons.auto_awesome_outlined),
+                  ),
+                ],
                 const SizedBox(width: EchoMetrics.space1),
                 copyButton,
               ] else if (hasSearchButton) ...[

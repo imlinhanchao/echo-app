@@ -15,6 +15,7 @@ import '../../design/echo_tokens.dart';
 import '../auth/auth_controller.dart';
 import '../book_sources/book_source_detail_page.dart';
 import '../book_sources/book_sources_page.dart';
+import '../discover/similar_books_page.dart';
 import '../jobs/jobs_controller.dart';
 import '../providers/provider_account_page.dart';
 import 'search_controller.dart';
@@ -1016,6 +1017,30 @@ class _SearchBookDetailPageState extends ConsumerState<SearchBookDetailPage> {
                       icon: Icons.download_rounded,
                       label: '下载到书库',
                     ),
+                  if (ref
+                      .read(bookSourceControllerProvider.notifier)
+                      .supportsSimilarBooks(data.provider)) ...[
+                    const SizedBox(height: 10),
+                    EchoSecondaryButton(
+                      key: const Key('search_detail_similar'),
+                      onPressed: () => openSimilarBooksPage(
+                        context,
+                        providerId: data.provider,
+                        seedRef: data.ref,
+                        seedTitle: data.title,
+                        seedAuthor: data.authors.join(' / '),
+                        imageHeaders:
+                            ref
+                                .read(bookSourceControllerProvider)
+                                .sourceById(data.provider)
+                                ?.definition
+                                .effectiveImageHeaders ??
+                            const <String, String>{},
+                      ),
+                      icon: Icons.auto_awesome_outlined,
+                      label: 'Z-Recommended 相似推荐',
+                    ),
+                  ],
                 ],
               ),
             ),
