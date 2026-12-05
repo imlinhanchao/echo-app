@@ -191,10 +191,294 @@ const String _doubanRexxarJson = '''
 }
 ''';
 
+const String _tstrsTestSourceJson = r'''
+    {
+      "id": "tstrs",
+      "name": "SaltyLeo 的书架",
+      "description": "高质量图书榜单与主题书单（点击书籍可在书源中一键检索）",
+      "enabled": true,
+      "mode": "html",
+      "base_url": "https://tstrs.me",
+      "cache_ttl_hours": 12,
+      "min_request_interval_ms": 1500,
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8"
+      },
+      "image_headers": {
+        "Referer": "https://tstrs.me/",
+        "User-Agent": "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+      },
+      "feeds": [
+        {
+          "id": "home",
+          "title": "大家都在看",
+          "kind": "books",
+          "url": "/",
+          "items_selector": "#home-trending a.book-hcard",
+          "fields": {
+            "title": { "selector": ".book-hcard-title" },
+            "author": { "selector": ".book-hcard-author" },
+            "publisher": { "selector": ".book-hcard-press" },
+            "year": { "selector": ".book-hcard-year" },
+            "cover": {
+              "selector": "img.cover-thumb",
+              "attrs": ["data-src", "data-fallback-src", "src"],
+              "resolve_url": true
+            },
+            "url": { "attr": "href", "resolve_url": true }
+          }
+        },
+        {
+          "id": "chart_hot",
+          "title": "热搜榜",
+          "kind": "books",
+          "url": "/charts?board=hot",
+          "items_selector": "a.search-row.rank-item",
+          "fields": {
+            "title": { "selector": ".search-row-title" },
+            "author": { "selector": ".search-row-author" },
+            "meta": { "selector": ".search-row-press" },
+            "summary": { "selector": ".search-row-summary" },
+            "score": {
+              "selector": ".cover-score-num",
+              "regex": "[0-9]+(?:\\.[0-9]+)?"
+            },
+            "cover": {
+              "selector": "img.cover-thumb",
+              "attrs": ["data-src", "data-fallback-src", "src"],
+              "resolve_url": true
+            },
+            "url": { "attr": "href", "resolve_url": true }
+          }
+        },
+        {
+          "id": "chart_classics",
+          "title": "殿堂经典",
+          "kind": "books",
+          "url": "/charts?board=classics",
+          "items_selector": "a.search-row.rank-item",
+          "fields": {
+            "title": { "selector": ".search-row-title" },
+            "author": { "selector": ".search-row-author" },
+            "meta": { "selector": ".search-row-press" },
+            "summary": { "selector": ".search-row-summary" },
+            "score": {
+              "selector": ".cover-score-num",
+              "regex": "[0-9]+(?:\\.[0-9]+)?"
+            },
+            "cover": {
+              "selector": "img.cover-thumb",
+              "attrs": ["data-src", "data-fallback-src", "src"],
+              "resolve_url": true
+            },
+            "url": { "attr": "href", "resolve_url": true }
+          }
+        },
+        {
+          "id": "chart_top_rated",
+          "title": "高分神作",
+          "kind": "books",
+          "url": "/charts?board=top-rated",
+          "items_selector": "a.search-row.rank-item",
+          "fields": {
+            "title": { "selector": ".search-row-title" },
+            "author": { "selector": ".search-row-author" },
+            "meta": { "selector": ".search-row-press" },
+            "summary": { "selector": ".search-row-summary" },
+            "score": {
+              "selector": ".cover-score-num",
+              "regex": "[0-9]+(?:\\.[0-9]+)?"
+            },
+            "cover": {
+              "selector": "img.cover-thumb",
+              "attrs": ["data-src", "data-fallback-src", "src"],
+              "resolve_url": true
+            },
+            "url": { "attr": "href", "resolve_url": true }
+          }
+        },
+        {
+          "id": "chart_hidden",
+          "title": "宝藏冷门",
+          "kind": "books",
+          "url": "/charts?board=hidden",
+          "items_selector": "a.search-row.rank-item",
+          "fields": {
+            "title": { "selector": ".search-row-title" },
+            "author": { "selector": ".search-row-author" },
+            "meta": { "selector": ".search-row-press" },
+            "summary": { "selector": ".search-row-summary" },
+            "score": {
+              "selector": ".cover-score-num",
+              "regex": "[0-9]+(?:\\.[0-9]+)?"
+            },
+            "cover": {
+              "selector": "img.cover-thumb",
+              "attrs": ["data-src", "data-fallback-src", "src"],
+              "resolve_url": true
+            },
+            "url": { "attr": "href", "resolve_url": true }
+          }
+        },
+        {
+          "id": "booklists",
+          "title": "精选书单",
+          "kind": "booklists",
+          "url": "/booklists?page={page}",
+          "items_selector": "a.booklist-card-stack",
+          "fields": {
+            "title": { "selector": ".bls-title" },
+            "meta": { "selector": ".bls-meta" },
+            "summary": { "selector": ".bls-blurb" },
+            "covers": {
+              "selector": ".bls-sheet img",
+              "attrs": ["data-src", "data-fallback-src", "src"],
+              "resolve_url": true,
+              "all": true
+            },
+            "url": { "attr": "href", "resolve_url": true }
+          }
+        }
+      ],
+      "booklist_detail": {
+        "items_selector": ".bl-book",
+        "fields": {
+          "title": { "selector": ".bl-book-title" },
+          "meta": { "selector": ".bl-book-meta" },
+          "summary": { "selector": ".bl-book-summary" },
+          "note": { "next_sibling": "p" },
+          "score": {
+            "selector": ".bl-book-score",
+            "regex": "[0-9]+(?:\\.[0-9]+)?"
+          },
+          "cover": {
+            "selector": "img.cover-thumb",
+            "attrs": ["data-src", "data-fallback-src", "src"],
+            "resolve_url": true
+          },
+          "url": {
+            "selector": "a.bl-book-link",
+            "attr": "href",
+            "resolve_url": true
+          }
+        }
+      },
+      "book_detail": {
+        "fields": {
+          "summary": {
+            "after_heading": "内容简介",
+            "selector": ".text-body",
+            "preserve_paragraphs": true
+          },
+          "score": {
+            "selector": ".book-hero-score",
+            "regex": "[0-9]+(?:\\.[0-9]+)?"
+          },
+          "pages": {
+            "heading_selector": ".book-meta dt",
+            "after_heading": "页数",
+            "regex": "[0-9]+"
+          },
+          "word_count": {
+            "heading_selector": ".book-meta dt",
+            "after_heading": "字数"
+          },
+          "chapter_count": {
+            "heading_selector": ".book-meta dt",
+            "after_heading": "章节数",
+            "regex": "[0-9]+"
+          },
+          "isbn": {
+            "heading_selector": ".book-meta dt",
+            "after_heading": "ISBN",
+            "regex": "[0-9Xx-]{10,17}"
+          },
+          "cover": {
+            "selector": "[data-cover]",
+            "attrs": ["data-cover-thumb", "data-cover-src"],
+            "resolve_url": true
+          }
+        },
+        "extra_fields": [
+          {
+            "key": "editorial",
+            "label": "编辑推荐",
+            "style": "quote",
+            "rule": {
+              "selector": ".book-editorial",
+              "preserve_paragraphs": true
+            }
+          },
+          {
+            "key": "audience_fit",
+            "label": "适合阅读",
+            "style": "positive_list",
+            "rule": {
+              "selector": ".book-audience.is-fit .book-point-list li",
+              "all": true
+            }
+          },
+          {
+            "key": "audience_unfit",
+            "label": "不太适合",
+            "style": "negative_list",
+            "rule": {
+              "selector": ".book-audience.is-unfit .book-point-list li",
+              "all": true
+            }
+          },
+          {
+            "key": "reading_advice",
+            "label": "阅读建议",
+            "style": "list",
+            "rule": {
+              "selector": ".book-advice-list li",
+              "all": true
+            }
+          },
+          {
+            "key": "tags",
+            "label": "标签",
+            "style": "tags",
+            "rule": {
+              "selector": ".book-tags a",
+              "all": true,
+              "max_items": 8
+            }
+          }
+        ]
+      }
+    }
+''';
+
+DiscoverSourceConfig _tstrsTestSource() => DiscoverSourceConfig.fromJson(
+  (jsonDecode(_tstrsTestSourceJson) as Map).cast<String, dynamic>(),
+);
+
+MemoryDiscoverConfigStore _dualSourceConfigStore() {
+  final bundled = DiscoverRulesConfig.bundledFallback();
+  final merged = DiscoverRulesConfig(
+    schemaVersion: bundled.schemaVersion,
+    configVersion: bundled.configVersion,
+    configTtlHours: bundled.configTtlHours,
+    defaultSourceId: bundled.defaultSourceId,
+    sources: <DiscoverSourceConfig>[...bundled.sources, _tstrsTestSource()],
+  );
+  return MemoryDiscoverConfigStore(
+    StoredRemoteDiscoverRules(
+      rawJson: jsonEncode(merged.toJson()),
+      remoteUrl: 'https://rules.example.com/dual.json',
+      fetchedAt: DateTime.utc(2026, 12, 5),
+    ),
+  );
+}
+
 void main() {
   group('HtmlDiscoverParser & JsonDiscoverParser', () {
     final config = DiscoverRulesConfig.bundledFallback();
-    final tstrs = config.sourceById('tstrs')!;
+    final tstrs = _tstrsTestSource();
     final douban = config.sourceById('douban')!;
     final htmlParser = HtmlDiscoverParser();
     final jsonParser = JsonDiscoverParser();
@@ -418,13 +702,10 @@ void main() {
         delay: (_) async {},
       );
 
-      // 1. 初始加载内置规则（包含 douban 与 tstrs 双源，且豆瓣优先默认）
+      // 1. 初始加载内置规则（仅包含 douban 默认源，tstrs 已从内置移除）
       final initial = await repo.loadActiveConfig();
       expect(initial.origin, DiscoverConfigOrigin.bundled);
-      expect(initial.config.enabledSources.map((s) => s.id), [
-        'douban',
-        'tstrs',
-      ]);
+      expect(initial.config.enabledSources.map((s) => s.id), ['douban']);
       expect(initial.config.resolveDefaultSource()?.id, 'douban');
 
       // 2. 拉取合法远程规则后切换为远程 JSON 源
@@ -479,7 +760,7 @@ void main() {
       // 6. 恢复内置默认规则
       final reset = await repo.resetToBundledConfig();
       expect(reset.origin, DiscoverConfigOrigin.bundled);
-      expect(reset.config.sourceById('tstrs'), isNotNull);
+      expect(reset.config.sourceById('tstrs'), isNull);
       expect(reset.config.sourceById('douban'), isNotNull);
     });
 
@@ -579,7 +860,7 @@ void main() {
           overrides: [
             standaloneConfigStorageProvider.overrideWithValue(cfgStorage),
             discoverConfigStoreProvider.overrideWithValue(
-              MemoryDiscoverConfigStore(),
+              _dualSourceConfigStore(),
             ),
             discoverCacheStoreProvider.overrideWithValue(
               MemoryDiscoverCacheStore(),
@@ -741,7 +1022,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('内置默认规则'), findsOneWidget);
-      expect(find.text('v2026.12.01.1'), findsOneWidget);
+      expect(find.text('v2026.12.05.1'), findsOneWidget);
     });
 
     testWidgets(
@@ -906,14 +1187,14 @@ void main() {
 
       final parsed = DiscoverRulesConfig.fromJsonString(assetRaw);
       expect(validateDiscoverRulesConfig(parsed), isNull);
-      expect(parsed.configVersion, '2026.12.01.1');
+      expect(parsed.configVersion, '2026.12.05.1');
       expect(parsed.defaultSourceId, 'douban');
-      expect(parsed.enabledSources.map((s) => s.id), ['douban', 'tstrs']);
+      expect(parsed.enabledSources.map((s) => s.id), ['douban']);
       expect(
         parsed.sourceById('douban')?.effectiveImageHeaders['User-Agent'],
         isNotEmpty,
       );
-      expect(parsed.sourceById('tstrs')?.bookDetail?.isConfigured, isTrue);
+      expect(parsed.sourceById('tstrs'), isNull);
       expect(parsed.sourceById('douban')?.bookDetail?.isConfigured, isTrue);
     });
 
@@ -958,8 +1239,7 @@ void main() {
 </ol>
 </body></html>
 ''';
-      final config = DiscoverRulesConfig.bundledFallback();
-      final tstrs = config.sourceById('tstrs')!;
+      final tstrs = _tstrsTestSource();
       final parser = HtmlDiscoverParser();
       const baseBook = DiscoverBook(
         title: '1984',
@@ -1367,7 +1647,7 @@ void main() {
             overrides: [
               standaloneConfigStorageProvider.overrideWithValue(cfgStorage),
               discoverConfigStoreProvider.overrideWithValue(
-                MemoryDiscoverConfigStore(),
+                _dualSourceConfigStore(),
               ),
               discoverCacheStoreProvider.overrideWithValue(
                 MemoryDiscoverCacheStore(),
@@ -1822,12 +2102,9 @@ void main() {
 
         final active = await repo.loadActiveConfig();
         expect(active.origin, DiscoverConfigOrigin.bundled);
-        expect(active.config.configVersion, '2026.12.01.1');
+        expect(active.config.configVersion, '2026.12.05.1');
         expect(active.config.defaultSourceId, 'douban');
-        expect(active.config.enabledSources.map((s) => s.id), [
-          'douban',
-          'tstrs',
-        ]);
+        expect(active.config.enabledSources.map((s) => s.id), ['douban']);
 
         final bgUpdated = await repo.maybeRefreshRemoteConfigInBackground();
         expect(bgUpdated, isNull);
