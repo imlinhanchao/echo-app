@@ -3,6 +3,7 @@
 > 状态：**草稿 v1（待 review）**
 > 目标分支：`standalone`（`master` 为已弃用的后端分支，本方案不涉及）
 > 参考实现：`server_master`（`server_master/app/ohos` + `.github/workflows/release.yml` 的 `build-harmonyos`）
+> 验收记录：[ohos-acceptance.md](ohos-acceptance.md)；上游问题：[ohos-upstream-issues.md](ohos-upstream-issues.md)
 > 适用版本：echo `0.4.7+407`
 
 ---
@@ -484,7 +485,7 @@ echo-app/scripts/ohos_verify.sh assert-no-fatal
 | M1 冒烟包 | ✅ 完成 | `ohos/` 生成；CI `build-harmonyos` 已加；模拟器安装启动、引导页/书架渲染；`docs/ohos-porting-plan.md`、`scripts/ohos_verify.sh` |
 | M2 单机链路 | ✅ 完成 | 书源下载 EPUB（Alice 14 章、封面、封面缓存）、本地书库、阅读器分页/翻页、退出重进进度恢复、安全存储持久化、系统文件选择器可拉起；**离线转有声书完成**（Tenniel 1 章 → 2:11 M4A，播放中字幕/进度正常） |
 | M4 端侧 TTS | ✅ 完成 | sherpa 1.13.8 OHOS x86_64 预编译库打进 HAP；MeloTTS(182MB) 通过自定义镜像下载安装；阅读页「端侧实时朗读」高亮当前句并播放合成音频（AVPlayer） |
-| M3 后台/锁屏 | ✅ 能力打通（1 项上游缺陷） | `audio_service` OHOS 已接；`KEEP_BACKGROUND_RUNNING` 长时任务生效，通知栏出现「回声 · 音视频启动加载中」（见 `.tmp/ohos-shots/m3/`）；**锁屏媒体卡已出现**（见 `.tmp/ohos-shots/m3/02-media-card.png`：封面位、标题、上一首/播放/下一首）。后台连续播放期间回前台黑屏是上游缺陷（见 §10.3）。 |
+| M3 后台/锁屏 | ✅ 完成（回前台用方向重建兜底） | `audio_service` OHOS 已接；`KEEP_BACKGROUND_RUNNING` 长时任务生效，通知栏出现「回声 · 音视频启动加载中」（见 `.tmp/ohos-shots/m3/`）；**锁屏媒体卡已出现**（见 `.tmp/ohos-shots/m3/02-media-card.png`：封面位、标题、上一首/播放/下一首）。后台连续播放期间回前台黑屏是上游缺陷（见 §10.3）。 |
 
 ### 10.2 实际落地的依赖与补丁（与 §3.3 的差异）
 
