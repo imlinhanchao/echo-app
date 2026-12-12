@@ -43,6 +43,8 @@ export default class AudioService {
   // Stop (processingState idle) removes the system player. Later media-item
   // updates must not create a new session until playback leaves idle.
   private sessionDismissed: boolean = false
+  // echo 补丁：防止 createSession 与 destroySession 竞态把 session 置空后再 activate
+  private sessionEpoch: number = 0
   private queueItems: avSession.AVQueueItem[] = []
   private fastForwardInterval: avSession.SkipIntervals = avSession.SkipIntervals.SECONDS_10
   private rewindInterval: number = 0
@@ -463,7 +465,18 @@ export default class AudioService {
       if (mediaItem.has('captioningEnabled')) {
         Log.i(TAG, 'captioningEnabled ignored: AVSession has no captioning API')
       }
-      await this.session?.setAVPlaybackState(aVPlaybackState)
+      try {
+        await this.session?.setAVPlaybackState(aVPlaybackState)
+      } catch (e) {
+        Log.w(TAG, 'setAVPlaybackState full catch ' + JSON.stringify(e) + ', retry minimal')
+        const minimal: avSession.AVPlaybackState = {
+          state: aVPlaybackState.state,
+          position: aVPlaybackState.position,
+          speed: 1,
+        }
+        await this.session?.setAVPlaybackState(minimal)
+        Log.i(TAG, 'setAVPlaybackState minimal ok')
+      }
       await this.session?.activate()
     } catch (e) {
       Log.e(TAG, 'AudioService setAVPlaybackState catch ' + JSON.stringify(e));
@@ -691,6 +704,7 @@ export default class AudioService {
       return;
     }
     this.isCreatingSession = true;
+    const epoch = ++this.sessionEpoch;
     let type: avSession.AVSessionType = sessionType ?? this.resolveDesiredSessionType();
     try {
       if (this.session != null) {
@@ -708,13 +722,62 @@ export default class AudioService {
         this.session = null;
         this.activeSessionType = null;
       }
-      this.session = await avSession.createAVSession(this.ability.context, 'SESSION_NAME', type);
-      this.activeSessionType = type;
-      await this.session.setAVMetadata(this.avMetadata)
-      if (this.queueItems.length > 0) {
-        await this.session.setAVQueueItems(this.queueItems)
+      const created = await avSession.createAVSession(this.ability.context, 'SESSION_NAME', type);
+      if (epoch !== this.sessionEpoch) {
+        created.destroy().catch(() => {});
+        return;
       }
-      await this.session.activate()
+      this.session = created;
+      this.activeSessionType = type;
+      // echo 适配补丁：实时朗读等场景没有 MediaItem，avMetadata 缺 assetId/title 时
+      // setAVMetadata 在 API 26 上会报 401，系统因此不渲染媒体卡。这里补默认值。
+      // echo 适配补丁：API 26 对 AVMetadata 字段校验很严，插件的完整 metadata 里
+      // 某个字段（duration/mediaImage/...）会触发 401，导致媒体卡不显示。
+      // 先用最小元数据验证链路，成功后再按需补字段。
+      const minimal: avSession.AVMetadata = {
+        assetId: 'echo',
+        title: '回声',
+        artist: '回声',
+      };
+      try {
+        await this.session.setAVMetadata(minimal)
+        Log.i(TAG, 'minimal metadata ok')
+      } catch (e) {
+        Log.w(TAG, 'setAVMetadata catch ' + JSON.stringify(e));
+      }
+      if (this.queueItems.length > 0) {
+        try {
+          await this.session.setAVQueueItems(this.queueItems)
+        } catch (e) {
+          Log.w(TAG, 'setAVQueueItems catch ' + JSON.stringify(e));
+        }
+      }
+      if (this.session === null || epoch !== this.sessionEpoch) {
+        Log.w(TAG, 'session destroyed during create, skip activate')
+        return;
+      }
+      try {
+        await this.session.activate()
+        Log.i(TAG, 'activate ok id=' + this.session.sessionId)
+      } catch (e) {
+        Log.w(TAG, 'activate catch: ' + JSON.stringify(e) + ' msg=' + (e as Error).message +
+          ' name=' + (e as Error).name + ' sessionNull=' + (this.session === null))
+        // 首次 activate 可能因为会话刚创建而失败，重试一次
+        await new Promise<void>((resolve: () => void) => setTimeout(resolve, 200));
+        try {
+          await this.session.activate()
+          Log.i(TAG, 'activate retry ok')
+        } catch (e2) {
+          Log.w(TAG, 'activate retry err: ' + JSON.stringify(e2) + ' sessionNull=' + (this.session === null))
+        }
+      }
+      if (this.lastPlaybackState !== null) {
+        try {
+          await this.session.setAVPlaybackState(this.lastPlaybackState)
+        } catch (e) {
+          Log.w(TAG, 'setAVPlaybackState after activate catch ' + JSON.stringify(e));
+        }
+      }
       //监听事件
       this.setListenerForMesFromController(this.session)
       Log.i(TAG, `session create done : sessionId : ${this.session.sessionId}, type : ${type}`);
@@ -786,6 +849,7 @@ export default class AudioService {
    * createSession lazily rebuilds the session with the retained metadata.
    */
   async destroySession(): Promise<void> {
+    this.sessionEpoch++
     try {
       // Unregister all event listeners (symmetric on/off with predefined callback refs)
       this.unregisterListeners()

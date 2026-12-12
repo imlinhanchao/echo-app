@@ -645,14 +645,18 @@ class _PlayerSheetState extends ConsumerState<PlayerSheet> {
                     const SizedBox(height: EchoMetrics.space2),
 
                     // 五枚圆形按键：上一章 | -15s | 播放 | +15s | 下一章
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        _CircleTextAction(
-                          key: const Key('player_prev_chunk'),
-                          label: '上一章',
-                          onPressed: controller.previousChunk,
-                        ),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: SizedBox(
+                        width: 300,
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          _CircleTextAction(
+                            key: const Key('player_prev_chunk'),
+                            label: '上一章',
+                            onPressed: controller.previousChunk,
+                          ),
                         _CircleTextAction(
                           key: const Key('player_back_15'),
                           label: '-15s',
@@ -685,14 +689,16 @@ class _PlayerSheetState extends ConsumerState<PlayerSheet> {
                           onPressed: () =>
                               controller.skipBy(const Duration(seconds: 15)),
                         ),
-                        _CircleTextAction(
-                          key: const Key('player_next_chunk'),
-                          label: '下一章',
-                          onPressed: state.hasNextChunk
-                              ? controller.nextChunk
-                              : null,
+                            _CircleTextAction(
+                              key: const Key('player_next_chunk'),
+                              label: '下一章',
+                              onPressed: state.hasNextChunk
+                                  ? controller.nextChunk
+                                  : null,
+                            ),
+                          ],
                         ),
-                      ],
+                      ),
                     ),
                     const SizedBox(height: EchoMetrics.space1),
 
@@ -1589,13 +1595,18 @@ class _CoverFallbackView extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<EchoTokens>()!;
     final textTheme = Theme.of(context).textTheme;
-    return Center(
-      key: const Key('player_cover_fallback'),
-      child: Padding(
-        padding: const EdgeInsets.all(EchoMetrics.space4),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
+    return LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        key: const Key('player_cover_fallback'),
+        physics: const ClampingScrollPhysics(),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: constraints.maxHeight),
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(EchoMetrics.space4),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
             BookCover(url: cover, title: bookTitle, width: 136, height: 196),
             const SizedBox(height: EchoMetrics.space3),
             Text(
@@ -1661,7 +1672,10 @@ class _CoverFallbackView extends StatelessWidget {
                   color: tokens.textDisabled,
                 ),
               ),
-          ],
+                ],
+              ),
+            ),
+          ),
         ),
       ),
     );

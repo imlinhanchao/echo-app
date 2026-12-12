@@ -50,7 +50,7 @@ hdc -t 127.0.0.1:5555 shell aa start -b com.example.probe -a EntryAbility
 **可能修复方向**：`ExecuteRestore` 时如果 `onscreen_surface_released_` 为真（或
 `window_ == nullptr`），强制走 `RebuildOnscreenContext` 而不是直接跳过。
 
-## 2. AVSession 媒体卡在模拟器上不出现
+## 2. AVSession 媒体卡不出现（已在应用侧绕过，保留记录）
 
 **现象**：接入 `audio_service` 0.18.19（CPF-Flutter OHOS 分支）后，长时任务通知正常，
 但控制中心/锁屏没有媒体卡；应用日志反复出现：
@@ -66,5 +66,7 @@ AudioService --> AudioService setAVPlaybackState catch {"code":401}
 `audio` session 的原因）。因此 401 更像是插件侧某个调用（`setAVMetadata` /
 `setAVQueueItems` / `activate`）的参数在 API 26 上不合法，需要真机或更新 fork 复测。
 
-**建议**：在真机（HarmonyOS 5.x/6.x）上跑 `audio_service/example/ohos` 验证 AVSession
-链路；若真机正常，则是模拟器 AVSession 服务能力裁剪。
+**结论（2026-12-13 更新）**：用 vendored `packages/audio_service` 定位到三处：
+session 创建/销毁竞态（activate 时 session 已置空）、空 MediaItem 下 `setAVMetadata` 401、
+activate 失败未重试。加上 epoch 防竞态 + 最小元数据 + 重试后，媒体卡已经能在模拟器出现。
+因此这不是上游缺陷；仅剩 `setAVPlaybackState` 偶发 401（已用最小状态兜底）。

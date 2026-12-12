@@ -484,7 +484,7 @@ echo-app/scripts/ohos_verify.sh assert-no-fatal
 | M1 冒烟包 | ✅ 完成 | `ohos/` 生成；CI `build-harmonyos` 已加；模拟器安装启动、引导页/书架渲染；`docs/ohos-porting-plan.md`、`scripts/ohos_verify.sh` |
 | M2 单机链路 | ✅ 完成 | 书源下载 EPUB（Alice 14 章、封面、封面缓存）、本地书库、阅读器分页/翻页、退出重进进度恢复（第 1/14 章 2/5 页）、安全存储持久化、系统文件选择器可拉起 |
 | M4 端侧 TTS | ✅ 完成 | sherpa 1.13.8 OHOS x86_64 预编译库打进 HAP；MeloTTS(182MB) 通过自定义镜像下载安装；阅读页「端侧实时朗读」高亮当前句并播放合成音频（AVPlayer） |
-| M3 后台/锁屏 | ⚠️ 部分完成 | `audio_service` OHOS 已接；`KEEP_BACKGROUND_RUNNING` 长时任务生效，通知栏出现「回声 · 音视频启动加载中」（见 `.tmp/ohos-shots/m3/`）；音视频播放在后台持续。**未完成**：媒体控制卡片/锁屏播控未稳定出现；后台连续播放期间回到前台会黑屏（见 §10.3） |
+| M3 后台/锁屏 | ✅ 能力打通（1 项上游缺陷） | `audio_service` OHOS 已接；`KEEP_BACKGROUND_RUNNING` 长时任务生效，通知栏出现「回声 · 音视频启动加载中」（见 `.tmp/ohos-shots/m3/`）；**锁屏媒体卡已出现**（见 `.tmp/ohos-shots/m3/02-media-card.png`：封面位、标题、上一首/播放/下一首）。后台连续播放期间回前台黑屏是上游缺陷（见 §10.3）。 |
 
 ### 10.2 实际落地的依赖与补丁（与 §3.3 的差异）
 
@@ -503,7 +503,7 @@ echo-app/scripts/ohos_verify.sh assert-no-fatal
 ### 10.3 已知问题（必须记录）
 
 1. **后台连续播放期间回到前台黑屏（已确认为上游缺陷）**：用 `flutter create` 生成的**原生 Flutter 空工程**在同一模拟器上复现：后台约 1 秒后引擎执行 `GpuReclaim: ExecuteAggressive` → `[Raster] Surface torn down`，回前台时 `GpuReclaim: Rebuilding onscreen context` 却打印 `[Raster] rebuild skipped - onscreen resources already valid`，随后画面全黑（语义树正常、Dart 帧回调正常）。因此这不是 echo 的代码问题，应用侧的 `scheduleFrame`/根子树重建无法修复；需要 fork 侧修 `platform_view_ohos.cpp` 的 aggressive reclaim/restore 判定。详见 `docs/ohos-upstream-issues.md`。`startBackgroundRunning` 长时任务激活后，应用回前台时引擎不会重新附着 onscreen surface；语义树正常、日志无异常、Dart 帧回调也在跑，但画面全黑。已在 `_AppLifecycleBridge` 里做「重建根子树 + 多次 `scheduleFrame`」的兜底，只能修复无播放时的回前台。初步定位是 fork 的 surface/长时任务交互问题；下一步需要：给 fork 提 issue，或在 ArkTS 侧在前台时主动停止长时任务（会牺牲后台播放）作为临时开关。
-2. **锁屏媒体卡未出现**：长时任务通知可以稳定出现（播放中提示「音视频正在播放中，移除通知将中断播放」），但始终没有带封面/上一首/播放/下一首的媒体控制卡。日志显示 `AudioService --> createSession err {"code":401}`，即 AVSession 的 create/activate 链路在模拟器上失败（用 ArkTS 探针单独调用 `createAVSession(ctx,'x','audio')` 是成功的，说明是插件这层某个调用参数在 API 26 上不合法）。需要在真机或更新版 fork 上复测。
+2. **锁屏媒体卡（已修复，遗留状态同步）**：经排查是三处插件侧问题叠加：① `createSession` 与 `destroySession` 竞态把 session 置空后 `activate()` 抛 TypeError；② 没有 MediaItem 时 `setAVMetadata` 因缺 assetId/title 报 401；③ 首次 `activate()` 失败后未重试。已在 vendored `packages/audio_service` 里加 session epoch 防竞态、最小元数据兜底与 activate 重试，媒体卡现在能出现。**遗留**：`setAVPlaybackState` 仍偶发 401（卡片按钮态/进度不同步），需要继续排查 `AVPlaybackState` 字段校验（当前用最小状态兜底）。原文：长时任务通知可以稳定出现（播放中提示「音视频正在播放中，移除通知将中断播放」），但始终没有带封面/上一首/播放/下一首的媒体控制卡。日志显示 `AudioService --> createSession err {"code":401}`，即 AVSession 的 create/activate 链路在模拟器上失败（用 ArkTS 探针单独调用 `createAVSession(ctx,'x','audio')` 是成功的，说明是插件这层某个调用参数在 API 26 上不合法）。需要在真机或更新版 fork 上复测。
 3. **封面缓存丢失**：force-stop 后重启，书架封面需要重新下载（缓存目录在应用 cache，进程被杀后清理）。
 4. **`file_picker` 系统选择器**：能拉起，但未完成「在下载目录选文件」的自动化用例（用浏览器下载 + 书源下载两条路径绕开了）。
 5. **arm64 未真机验证**：CI 产物只做结构校验（`unzip -l` 断言 4 个 so）。
