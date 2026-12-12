@@ -414,7 +414,10 @@ export default class AudioService {
         }
       }
 
-      if (mediaItem.has('queueIndex')) {
+      // echo 适配补丁：Dart 侧 queueIndex 为 null 时 mediaItem.has('queueIndex') 仍为 true，
+      // 直接赋值会在 API 26 上让 setAVPlaybackState 报 401（activeItemId 不能是 null）。
+      if (mediaItem.has('queueIndex') && mediaItem.get('queueIndex') !== null &&
+        mediaItem.get('queueIndex') !== undefined) {
         let queueIndex: number = mediaItem.get('queueIndex') as number
         aVPlaybackState.activeItemId = queueIndex
       }
@@ -734,10 +737,14 @@ export default class AudioService {
       // echo 适配补丁：API 26 对 AVMetadata 字段校验很严，插件的完整 metadata 里
       // 某个字段（duration/mediaImage/...）会触发 401，导致媒体卡不显示。
       // 先用最小元数据验证链路，成功后再按需补字段。
+      const src: avSession.AVMetadata = this.avMetadata;
       const minimal: avSession.AVMetadata = {
-        assetId: 'echo',
-        title: '回声',
-        artist: '回声',
+        assetId: (src.assetId !== undefined && src.assetId !== null && src.assetId !== '')
+          ? src.assetId : 'echo',
+        title: (src.title !== undefined && src.title !== null && src.title !== '')
+          ? src.title : '回声',
+        artist: (src.artist !== undefined && src.artist !== null && src.artist !== '')
+          ? src.artist : '回声',
       };
       try {
         await this.session.setAVMetadata(minimal)
@@ -775,7 +782,19 @@ export default class AudioService {
         try {
           await this.session.setAVPlaybackState(this.lastPlaybackState)
         } catch (e) {
-          Log.w(TAG, 'setAVPlaybackState after activate catch ' + JSON.stringify(e));
+          Log.w(TAG, 'setAVPlaybackState after activate catch ' + JSON.stringify(e) + ', retry minimal');
+          const st = this.lastPlaybackState;
+          const minimalState: avSession.AVPlaybackState = {
+            state: st.state,
+            position: st.position,
+            speed: 1,
+          };
+          try {
+            await this.session.setAVPlaybackState(minimalState)
+            Log.i(TAG, 'post-activate minimal state ok')
+          } catch (e2) {
+            Log.w(TAG, 'post-activate minimal state err ' + JSON.stringify(e2))
+          }
         }
       }
       //监听事件
