@@ -1,0 +1,33 @@
+.DS_Store
+.dart_tool/
+
+.packages
+.pub/
+
+build/
+
+pubspec.lock
+Podfile.lock
+
+# IntelliJ related
+*.iml
+*.ipr
+*.iws
+.idea/
+
+gradlew
+gradlew.bat
+.build/
+**/.cxx/
+
+# HarmonyOS adaptation upgrade workflow
+.git
+.ohos-adaptation
+.claude
+.opencode
+CLAUDE.md
+**/build/
+**/node_modules/
+**/oh_modules/
+**/oh-package-lock.json5
+example/flutter_*.log

@@ -6,6 +6,7 @@ import '../../core/audio/chunked_player_controller.dart';
 import '../../core/audio/live_tts_player_controller.dart';
 import '../../core/book_sources/book_source_manager.dart';
 import '../../core/offline/offline_store.dart';
+import '../../core/platform/echo_platform.dart';
 import '../../core/settings/standalone_config_store.dart';
 import '../../core/settings/theme_mode_controller.dart';
 import '../../core/stats/stats_store.dart';
@@ -146,6 +147,7 @@ class ProfilePage extends ConsumerWidget {
                 );
               },
             ),
+            if (ref.watch(echoPlatformProvider).hasOfflineTranslation)
             Consumer(
               builder: (context, ref, _) {
                 final cfg = ref.watch(standaloneConfigProvider);
@@ -325,6 +327,7 @@ class ProfilePage extends ConsumerWidget {
                 ),
               ),
             ),
+            if (ref.watch(echoPlatformProvider).hasInAppUpdate)
             ListTile(
               key: const Key('profile_about'),
               leading: Icon(

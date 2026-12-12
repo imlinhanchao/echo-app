@@ -20,11 +20,11 @@ import 'book_source_detail_page.dart';
 final Provider<Future<String?> Function()> bookSourceFilePickerProvider =
     Provider<Future<String?> Function()>((ref) {
       return () async {
-        final result = await FilePicker.platform.pickFiles(
+        final result = await FilePicker.pickFile(
           type: FileType.custom,
           allowedExtensions: const <String>['json'],
         );
-        return result?.files.single.path;
+        return result?.path;
       };
     });
 

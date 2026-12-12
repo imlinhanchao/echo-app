@@ -87,11 +87,11 @@ class _TtsModelManagerPageState extends ConsumerState<TtsModelManagerPage> {
   }
 
   Future<void> _importLocal(TtsModelSpec spec) async {
-    final picked = await FilePicker.platform.pickFiles(
+    final picked = await FilePicker.pickFile(
       type: FileType.custom,
       allowedExtensions: const <String>['bz2', 'gz', 'tgz', 'zip', 'onnx'],
     );
-    final filePath = picked?.files.single.path;
+    final filePath = picked?.path;
     if (filePath == null || filePath.isEmpty) return;
     final err = await ref
         .read(ttsModelManagerProvider.notifier)
@@ -103,11 +103,11 @@ class _TtsModelManagerPageState extends ConsumerState<TtsModelManagerPage> {
   }
 
   Future<void> _importZipVoiceReference() async {
-    final picked = await FilePicker.platform.pickFiles(
+    final picked = await FilePicker.pickFile(
       type: FileType.custom,
       allowedExtensions: const <String>['wav'],
     );
-    final filePath = picked?.files.single.path;
+    final filePath = picked?.path;
     if (filePath == null || filePath.isEmpty || !mounted) return;
 
     final refTextCtrl = TextEditingController(

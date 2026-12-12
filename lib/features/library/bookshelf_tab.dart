@@ -31,13 +31,11 @@ typedef LocalBookFilePicker = Future<String?> Function();
 final Provider<LocalBookFilePicker> localBookFilePickerProvider =
     Provider<LocalBookFilePicker>(
       (_) => () async {
-        final picked = await FilePicker.platform.pickFiles(
+        final picked = await FilePicker.pickFile(
           type: FileType.custom,
           allowedExtensions: const <String>['epub', 'txt'],
         );
-        final files = picked?.files;
-        if (files == null || files.isEmpty) return null;
-        return files.single.path;
+        return picked?.path;
       },
     );
 

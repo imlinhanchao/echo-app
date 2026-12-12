@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/book_sources/book_source_manager.dart';
+import '../../core/platform/echo_platform.dart';
 import '../../core/settings/standalone_config_store.dart';
 import '../../core/tts/tts_model_catalog.dart';
 import '../../core/tts/tts_model_manager.dart';
@@ -258,13 +259,15 @@ class _OnboardingPageState extends ConsumerState<OnboardingPage> {
                 icon: const Icon(Icons.add_link_rounded, size: 18),
                 label: const Text('导入书源 / 订阅'),
               ),
-              OutlinedButton.icon(
-                key: const Key('onboarding_ebook_api_button'),
-                onPressed: () =>
-                    showAddBookSourceSheet(context, ref, initialTab: 3),
-                icon: const Icon(Icons.dns_outlined, size: 18),
-                label: const Text('连接自建 ebook-api'),
-              ),
+              // 鸿蒙（单机模式）不连后端，入口隐藏。
+              if (ref.watch(echoPlatformProvider).hasBackend)
+                OutlinedButton.icon(
+                  key: const Key('onboarding_ebook_api_button'),
+                  onPressed: () =>
+                      showAddBookSourceSheet(context, ref, initialTab: 3),
+                  icon: const Icon(Icons.dns_outlined, size: 18),
+                  label: const Text('连接自建 ebook-api'),
+                ),
             ],
           ),
           const SizedBox(height: EchoMetrics.space3),

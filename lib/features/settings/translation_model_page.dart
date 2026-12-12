@@ -59,11 +59,11 @@ class _TranslationModelPageState extends ConsumerState<TranslationModelPage> {
   }
 
   Future<void> _importLocalGguf() async {
-    final picked = await FilePicker.platform.pickFiles(
+    final picked = await FilePicker.pickFile(
       type: FileType.custom,
       allowedExtensions: const <String>['gguf'],
     );
-    final filePath = picked?.files.single.path;
+    final filePath = picked?.path;
     if (filePath == null || filePath.isEmpty) return;
 
     final err = await ref
