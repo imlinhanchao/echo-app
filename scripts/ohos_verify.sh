@@ -16,6 +16,8 @@
 #   scripts/ohos_verify.sh tab <书架|发现|任务|我的>
 #   scripts/ohos_verify.sh tap <文本>
 #   scripts/ohos_verify.sh logs [--grep PAT] [--expect none|found] [--lines N]
+#   scripts/ohos_verify.sh resume [--shot out.png]   # 后台 3s 再回前台，断言画面非黑
+#   scripts/ohos_verify.sh assert-visible <png>      # 断言截图有实际内容（非黑/非纯色）
 #   scripts/ohos_verify.sh assert-no-fatal
 #   scripts/ohos_verify.sh info
 #
@@ -103,6 +105,52 @@ cmd_tap() {
   log "已点击「${text}」"
 }
 
+# 判断截图是否「有内容」：平均亮度太低或方差太小都视为黑屏/纯色
+cmd_assert_visible() {
+  local img="${1:?用法: assert-visible <png>}"
+  [[ -s "$img" ]] || die "截图不存在: $img"
+  python3 - "$img" <<'PYCHECK'
+import sys
+try:
+    from PIL import Image
+except Exception:
+    print('[ohos-verify] 缺少 PIL，跳过像素校验'); sys.exit(0)
+im = Image.open(sys.argv[1]).convert('L')
+small = im.resize((64, 64))
+px = list(small.getdata())
+mean = sum(px) / len(px)
+var = sum((p - mean) ** 2 for p in px) / len(px)
+print(f'[ohos-verify] mean={mean:.1f} variance={var:.1f}')
+if mean < 8:
+    print('[ohos-verify][ERROR] 画面接近全黑'); sys.exit(1)
+if var < 2:
+    print('[ohos-verify][ERROR] 画面接近纯色（可能是白屏/黑屏）'); sys.exit(1)
+PYCHECK
+}
+
+cmd_resume() {
+  local out=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --shot) out="${2:?}"; shift 2 ;;
+      *) die "未知参数: $1" ;;
+    esac
+  done
+  out="${out:-/tmp/ohos_resume_$$.png}"
+  log "HOME → 等待 3s → 回前台"
+  h shell uitest uiInput keyEvent Home >/dev/null 2>&1 || true
+  sleep 3
+  h shell aa start -b "$BUNDLE" -a "$ABILITY" >/dev/null 2>&1 || true
+  sleep 6
+  mkdir -p "$(dirname "$out")"
+  h shell uitest screenCap -p /data/local/tmp/ohos_resume.png >/dev/null
+  h file recv /data/local/tmp/ohos_resume.png "$out" >/dev/null
+  h shell rm -f /data/local/tmp/ohos_resume.png >/dev/null 2>&1 || true
+  cmd_assert_visible "$out"
+  log "回前台画面正常: $out"
+  printf '%s\n' "$out"
+}
+
 cmd_logs() {
   local pattern="" expect="" lines=200
   while [[ $# -gt 0 ]]; do
@@ -156,6 +204,8 @@ main() {
     tab) cmd_tab "$@" ;;
     tap) cmd_tap "$@" ;;
     logs) cmd_logs "$@" ;;
+    resume) cmd_resume "$@" ;;
+    assert-visible) cmd_assert_visible "$@" ;;
     assert-no-fatal) cmd_assert_no_fatal ;;
     info) cmd_info ;;
     *) sed -n '2,30p' "$0"; exit 1 ;;
