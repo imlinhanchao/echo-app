@@ -19,3 +19,6 @@ macos/Flutter/ephemeral/
 linux/flutter/ephemeral/
 windows/flutter/ephemeral/
 android/.gradle/
+
+# 本地构建缓存（sherpa 预编译包等）
+.tmp/

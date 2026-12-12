@@ -18,3 +18,6 @@
 **/libs/**/libapp.so
 **/libs/**/libflutter.so
 **/libs/**/libvmservice_snapshot.so
+
+# sherpa-onnx 等预编译库由 scripts/fetch_ohos_native_libs.sh 落位，不入库
+**/libs/**/*.so

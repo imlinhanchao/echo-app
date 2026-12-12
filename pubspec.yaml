@@ -43,6 +43,9 @@ dependencies:
 # HarmonyOS 适配用的 override：全部保留 android/ios 等原实现，只给缺失的平台补上 ohos。
 # pin SHA 而不是分支，保证 CI 可复现。详见 docs/ohos-porting-plan.md §3.3。
 dependency_overrides:
+  # 2 行补丁：init_native.loadDylib 增加 ohos 分支，从 HAP libs 目录加载 .so。
+  sherpa_onnx:
+    path: packages/sherpa_onnx
   # 与上面的 ohos 实现同源（11.2.0 的 platform interface 是 ^2.1.0，pub 上的 ohos 1.0.0 只支持 ^1.0.1）
   # 与 ohos 实现同源（11.2.0）。唯一改动：_selectOptions 增加 ohos 分支，
   # 否则 OHOS fork 下 defaultTargetPlatform 未命中会抛 unsupported_platform。
