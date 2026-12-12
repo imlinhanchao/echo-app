@@ -27,6 +27,11 @@ on:
         required: false
         default: ""
         type: string
+      harmonyos:
+        description: "是否构建鸿蒙 HAP（未签名，arm64）"
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: read
@@ -34,6 +39,13 @@ permissions:
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
+
+env:
+  # OpenHarmony Flutter fork（分支 oh-<version>-release），只用于鸿蒙构建。
+  # 与 /home/hancel/harmonyos/flutter_flutter 保持一致；普通平台仍用 .fvmrc 的 3.38.9。
+  HARMONYOS_FLUTTER_VERSION: '3.41.9'
+  # HarmonyOS Command Line Tools（ErBWs/ohos-sdk 镜像，切成 .aa/.ab 两段）。
+  HARMONYOS_SDK_VERSION: '26.0.0.821'
 
 jobs:
   prepare:
@@ -412,6 +424,92 @@ jobs:
           path: dist/*.tar.gz
           if-no-files-found: error
 
+  build-harmonyos:
+    name: Build HarmonyOS (HAP, unsigned)
+    needs: prepare
+    if: ${{ inputs.harmonyos != false }}
+    runs-on: ubuntu-latest
+    # 鸿蒙工具链（第三方 CLT 镜像 + gitcode fork）在 CI 上偶发抖动，
+    # 先不阻塞发布；连续 2 次成功后删除本行，让它进入 publish 的 needs。
+    continue-on-error: true
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Allow gitcode clone (returns 418 without a browser UA)
+        shell: bash
+        run: |
+          git config --global http.userAgent \
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
+      - name: Download HarmonyOS Command Line Tools
+        shell: bash
+        env:
+          SDK_VERSION: ${{ env.HARMONYOS_SDK_VERSION }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/harmonyos" && cd "${RUNNER_TEMP}/harmonyos"
+          base="https://github.com/ErBWs/ohos-sdk/releases/download/${SDK_VERSION}/ohos-sdk-linux-amd64.tar.gz"
+          curl -fL --retry 3 -O "${base}.aa"
+          curl -fL --retry 3 -O "${base}.ab"
+          cat ohos-sdk-linux-amd64.tar.gz.aa ohos-sdk-linux-amd64.tar.gz.ab > ohos-sdk-linux-amd64.tar.gz
+          tar -xzf ohos-sdk-linux-amd64.tar.gz
+          rm -f ohos-sdk-linux-amd64.tar.gz*
+          test -d command-line-tools/sdk
+
+      - name: Setup OpenHarmony Flutter SDK
+        shell: bash
+        env:
+          FLUTTER_OHOS_VERSION: ${{ env.HARMONYOS_FLUTTER_VERSION }}
+        run: |
+          set -euo pipefail
+          git clone --depth=1 -b "oh-${FLUTTER_OHOS_VERSION}-release" \
+            https://gitcode.com/openharmony-tpc/flutter_flutter.git \
+            "${RUNNER_TEMP}/harmonyos/flutter_flutter"
+          # --depth=1 不携带 tag，SDK 会把自己解析成 0.0.0-unknown，
+          # 于是 flutter pub get 会拒绝所有 environment: flutter 约束。
+          git -C "${RUNNER_TEMP}/harmonyos/flutter_flutter" tag -f "${FLUTTER_OHOS_VERSION}"
+
+      - name: Build HAP (arm64, unsigned)
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+          HARMONYOS_CLT: ${{ runner.temp }}/harmonyos/command-line-tools
+          DEVECO_CLI_CLT_PATH: ${{ runner.temp }}/harmonyos/command-line-tools
+          DEVECO_SDK_HOME: ${{ runner.temp }}/harmonyos/command-line-tools/sdk
+          DEVECO_NODE_HOME: ${{ runner.temp }}/harmonyos/command-line-tools/tool/node
+        run: |
+          set -euo pipefail
+          export PATH="${RUNNER_TEMP}/harmonyos/flutter_flutter/bin:${HARMONYOS_CLT}/bin:${HARMONYOS_CLT}/tool/node/bin:${HARMONYOS_CLT}/sdk/default/openharmony/toolchains:$PATH"
+          flutter --version
+          flutter pub get
+          flutter build hap --release --no-codesign \
+            --build-name="${VERSION}" \
+            --build-number="${BUILD_NUMBER}" \
+            --dart-define=APP_VERSION="${VERSION}"
+          HAP_FILE="$(find ohos -name '*.hap' -type f | head -n 1)"
+          test -n "$HAP_FILE"
+          mkdir -p dist-harmonyos
+          cp "$HAP_FILE" "dist-harmonyos/echo-harmonyos-unsigned-${TAG}.hap"
+          unzip -l "dist-harmonyos/echo-harmonyos-unsigned-${TAG}.hap" | tail -20
+
+      - name: Upload HarmonyOS artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-harmonyos
+          path: dist-harmonyos/*
+          if-no-files-found: warn
+          retention-days: 3
+
   publish:
     name: Publish GitHub Release
     needs: [prepare, build-android, build-windows, build-macos, build-linux]
@@ -421,6 +519,8 @@ jobs:
 
     steps:
       - name: Download build artifacts
+        # dist-harmonyos 可能缺失（开关关闭 / 构建失败），不因此中断发布。
+        continue-on-error: true
         uses: actions/download-artifact@v4
         with:
           path: dist

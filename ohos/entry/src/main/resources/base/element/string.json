@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "回声 · 听看一体的本地书库"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "回声主入口"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "回声"
+    }
+  ]
+}

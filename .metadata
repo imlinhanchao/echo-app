@@ -33,6 +33,10 @@ migration:
     - platform: windows
       create_revision: 67323de285b00232883f53b84095eb72be97d35c
       base_revision: 67323de285b00232883f53b84095eb72be97d35c
+    # OpenHarmony fork (flutter_flutter oh-3.41.9-release) generated this platform.
+    - platform: ohos
+      create_revision: 4496580ac8668b23e2dfbd0b732c889f818e6e05
+      base_revision: 4496580ac8668b23e2dfbd0b732c889f818e6e05
 
   # User provided section
 
