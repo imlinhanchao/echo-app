@@ -11,6 +11,10 @@
     {
       "name": "EntryAbility_label",
       "value": "回声"
+    },
+    {
+      "name": "KEEP_BACKGROUND_RUNNING",
+      "value": "后台播放有声书需要保持运行"
     }
   ]
 }

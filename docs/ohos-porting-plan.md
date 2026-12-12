@@ -19,7 +19,7 @@
 | 应用标识 | bundleName `org.hancel.echo`、应用名「回声」、`versionName` = release tag、`versionCode` = `prepare` 的 build_number |
 | 业务范围 | **仅单机链路**：本地导入 → 阅读（翻页/批注/笔记）→ 端侧 TTS 转有声书 → 播放 → 进度 → 后台/锁屏播控 |
 | 不在范围 | 后端功能（master 已弃用）、端侧离线翻译（llama.cpp）、应用内更新、系统 TTS、上架签名、arm64 真机验证 |
-| 插件策略 | 优先 pub.dev 官方/SIG/CPF 实现包，必需的 git override 固定 SHA，**不 vendor**（唯一例外：`sherpa_onnx` 的 2 行 OHOS 补丁） |
+| 插件策略 | 优先 pub.dev 官方/SIG/CPF 实现包，必需的 git 依赖固定 SHA；**4 个包以 vendor + 小补丁**落地（`flutter_secure_storage`、`audio_session`、`audio_service`、`sherpa_onnx`），原因见 §10 |
 | 依赖白名单 | pub.dev 官方包、SIG / CPF-Flutter 官方组织；**不用**个人发布者的 `*_harmonyos` 包 |
 | 验收脚本 | `scripts/ohos_verify.sh`（只用 hdc，负责安装/启动/截图/日志断言），作为每个里程碑的 DoD 证据 |
 
@@ -471,3 +471,57 @@ echo-app/scripts/ohos_verify.sh assert-no-fatal
 - `/home/hancel/harmonyos/README.md`、`env.sh`、`build.log`（fork 打 tag、pnpm bootstrap、签名跳过）
 - `/home/hancel/.agents/skills/harmonyos-emulator-testing/SKILL.md`（模拟器/hdc/uitest 用法）
 - 探针报告：echo 零改动出 HAP、插件兼容矩阵、sherpa-onnx 1.13.8 OHOS 产物、echo 调用面统计
+
+
+---
+
+## 10. 实施记录（2026-12-13，模拟器 HarmonyPhone x86_64 / API 26）
+
+### 10.1 里程碑状态
+
+| 里程碑 | 状态 | 验证证据 |
+| :-- | :-- | :-- |
+| M1 冒烟包 | ✅ 完成 | `ohos/` 生成；CI `build-harmonyos` 已加；模拟器安装启动、引导页/书架渲染；`docs/ohos-porting-plan.md`、`scripts/ohos_verify.sh` |
+| M2 单机链路 | ✅ 完成 | 书源下载 EPUB（Alice 14 章、封面、封面缓存）、本地书库、阅读器分页/翻页、退出重进进度恢复（第 1/14 章 2/5 页）、安全存储持久化、系统文件选择器可拉起 |
+| M4 端侧 TTS | ✅ 完成 | sherpa 1.13.8 OHOS x86_64 预编译库打进 HAP；MeloTTS(182MB) 通过自定义镜像下载安装；阅读页「端侧实时朗读」高亮当前句并播放合成音频（AVPlayer） |
+| M3 后台/锁屏 | ⚠️ 部分完成 | `audio_service` OHOS 已接；`KEEP_BACKGROUND_RUNNING` 长时任务生效，通知栏出现「回声 · 音视频启动加载中」（见 `.tmp/ohos-shots/m3/`）；音视频播放在后台持续。**未完成**：媒体控制卡片/锁屏播控未稳定出现；后台连续播放期间回到前台会黑屏（见 §10.3） |
+
+### 10.2 实际落地的依赖与补丁（与 §3.3 的差异）
+
+| 包 | 实际结论 |
+| :-- | :-- |
+| `path_provider` | `path_provider_ohos ^2.2.1`（pub） + `override path_provider: 2.1.6`（顶掉 just_audio 失效的 git 源） |
+| `url_launcher` / `permission_handler` | `url_launcher_ohos ^6.3.0`、`permission_handler_harmonyos ^13.0.2`（pub） |
+| `just_audio` | git `CPF-Flutter/fluttertpc_just_audio` `9124d3f`（0.10.5，ohos 内联） |
+| `audio_session` | vendor `packages/audio_session`（0.2.4）：把 `TargetPlatform.ohos` 换成 `operatingSystem == 'ohos'`，否则稳定版 Flutter 编译失败 |
+| `flutter_secure_storage` | vendor `packages/flutter_secure_storage`（11.2.0）：`_selectOptions` 增加 ohos 分支（否则 OHOS fork 上抛 `unsupported_platform`；这是阅读进度一直转圈的根因） |
+| `file_picker` | git `CPF-Flutter/fluttertpc_file_picker` `2a6cd69`（12.2.0 federated） |
+| `share_plus` | git `CPF-Flutter/flutter_plus_plugins` `5455293`（13.3.0，ohos 内联） |
+| `audio_service` | vendor `packages/audio_service`（0.18.19）：`resolveDesiredSessionType` 只对真视频用 `video` session（video session 在模拟器/普通应用创建失败 401/6600101） |
+| `sherpa_onnx` | vendor `packages/sherpa_onnx`（1.13.8）：`loadDylib` 增加 ohos 分支；`.so` 由 `scripts/fetch_ohos_native_libs.sh` 落位 |
+
+### 10.3 已知问题（必须记录）
+
+1. **后台连续播放期间回到前台黑屏**：`startBackgroundRunning` 长时任务激活后，应用回前台时引擎不会重新附着 onscreen surface；语义树正常、日志无异常、Dart 帧回调也在跑，但画面全黑。已在 `_AppLifecycleBridge` 里做「重建根子树 + 多次 `scheduleFrame`」的兜底，只能修复无播放时的回前台。初步定位是 fork 的 surface/长时任务交互问题；下一步需要：给 fork 提 issue，或在 ArkTS 侧在前台时主动停止长时任务（会牺牲后台播放）作为临时开关。
+2. **锁屏/控制中心媒体卡未验证**：AVSession 现在能以 `audio` 类型创建（日志 `[CreateAVSession]`、`hasSession:1`），但未观察到带封面/进度的媒体控制卡；`SetAVPlaybackState` 在模拟器上偶发 `syncExecutor timeout`。
+3. **封面缓存丢失**：force-stop 后重启，书架封面需要重新下载（缓存目录在应用 cache，进程被杀后清理）。
+4. **`file_picker` 系统选择器**：能拉起，但未完成「在下载目录选文件」的自动化用例（用浏览器下载 + 书源下载两条路径绕开了）。
+5. **arm64 未真机验证**：CI 产物只做结构校验（`unzip -l` 断言 4 个 so）。
+
+### 10.4 复现命令
+
+```bash
+# 1) 取鸿蒙原生库（只取模拟器 ABI；发布前对 arm64 取一次）
+HARMONYOS_CLT=/home/hancel/harmonyos/command-line-tools scripts/fetch_ohos_native_libs.sh x86_64
+
+# 2) 构建 + 安装 + 启动
+source /home/hancel/harmonyos/env.sh
+export PATH=/home/hancel/harmonyos/flutter_flutter/bin:$PATH
+flutter build hap --debug --target-platform ohos-x64 --no-codesign
+$SKILL/scripts/launch_emulator.sh
+scripts/ohos_verify.sh install build/ohos/hap/entry-default-unsigned.hap --start
+
+# 3) 验收
+scripts/ohos_verify.sh shot .tmp/ohos-shots/m4/live.png
+scripts/ohos_verify.sh assert-no-fatal
+```

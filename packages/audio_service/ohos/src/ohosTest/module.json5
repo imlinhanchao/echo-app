@@ -1,0 +1,14 @@
+{
+  "module": {
+    "name": "audio_service_test",
+    "type": "feature",
+    "deviceTypes": [
+      "phone",
+      "default",
+      "tablet",
+      "2in1"
+    ],
+    "deliveryWithInstall": true,
+    "installationFree": false
+  }
+}

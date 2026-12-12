@@ -565,7 +565,9 @@ class AudioServiceEngine
   /// 非 Android/iOS 平台（桌面/测试）自动跳过并回退 just_audio。
   static Future<void> tryInit() async {
     if (kIsWeb) return;
-    if (!(Platform.isAndroid || Platform.isIOS)) return;
+    // 鸿蒙（HarmonyOS NEXT）走 CPF 的 audio_service OHOS 实现（AVSession + 长时任务）。
+    final isOhos = Platform.operatingSystem == 'ohos';
+    if (!(Platform.isAndroid || Platform.isIOS || isOhos)) return;
     try {
       final handler = await AudioService.init(
         builder: () => EchoAudioHandler(
