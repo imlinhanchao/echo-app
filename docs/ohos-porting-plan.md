@@ -482,7 +482,7 @@ echo-app/scripts/ohos_verify.sh assert-no-fatal
 | 里程碑 | 状态 | 验证证据 |
 | :-- | :-- | :-- |
 | M1 冒烟包 | ✅ 完成 | `ohos/` 生成；CI `build-harmonyos` 已加；模拟器安装启动、引导页/书架渲染；`docs/ohos-porting-plan.md`、`scripts/ohos_verify.sh` |
-| M2 单机链路 | ✅ 完成 | 书源下载 EPUB（Alice 14 章、封面、封面缓存）、本地书库、阅读器分页/翻页、退出重进进度恢复（第 1/14 章 2/5 页）、安全存储持久化、系统文件选择器可拉起 |
+| M2 单机链路 | ✅ 完成 | 书源下载 EPUB（Alice 14 章、封面、封面缓存）、本地书库、阅读器分页/翻页、退出重进进度恢复、安全存储持久化、系统文件选择器可拉起；**离线转有声书完成**（Tenniel 1 章 → 2:11 M4A，播放中字幕/进度正常） |
 | M4 端侧 TTS | ✅ 完成 | sherpa 1.13.8 OHOS x86_64 预编译库打进 HAP；MeloTTS(182MB) 通过自定义镜像下载安装；阅读页「端侧实时朗读」高亮当前句并播放合成音频（AVPlayer） |
 | M3 后台/锁屏 | ✅ 能力打通（1 项上游缺陷） | `audio_service` OHOS 已接；`KEEP_BACKGROUND_RUNNING` 长时任务生效，通知栏出现「回声 · 音视频启动加载中」（见 `.tmp/ohos-shots/m3/`）；**锁屏媒体卡已出现**（见 `.tmp/ohos-shots/m3/02-media-card.png`：封面位、标题、上一首/播放/下一首）。后台连续播放期间回前台黑屏是上游缺陷（见 §10.3）。 |
 
@@ -508,6 +508,7 @@ echo-app/scripts/ohos_verify.sh assert-no-fatal
 2. **锁屏媒体卡（已修复）**：排查出四处插件侧问题并修掉：① `createSession` 与 `destroySession` 竞态把 session 置空后 `activate()` 抛 TypeError（加 session epoch 防竞态）；② 没有 MediaItem 时 `setAVMetadata` 缺 assetId/title 报 401（用最小元数据 + 真实标题兜底）；③ 首次 `activate()` 失败未重试；④ Dart 侧 `queueIndex: null` 时 `mediaItem.has()` 仍为 true，`activeItemId = null` 让 `setAVPlaybackState` 报 401（改为判空）。修复后锁屏卡片显示书名/章节、播放/暂停状态与上一首/下一首（见 `.tmp/ohos-shots/m3/03-media-card-playing.png`）。原文：长时任务通知可以稳定出现（播放中提示「音视频正在播放中，移除通知将中断播放」），但始终没有带封面/上一首/播放/下一首的媒体控制卡。日志显示 `AudioService --> createSession err {"code":401}`，即 AVSession 的 create/activate 链路在模拟器上失败（用 ArkTS 探针单独调用 `createAVSession(ctx,'x','audio')` 是成功的，说明是插件这层某个调用参数在 API 26 上不合法）。需要在真机或更新版 fork 上复测。
 3. **封面缓存丢失**：force-stop 后重启，书架封面需要重新下载（缓存目录在应用 cache，进程被杀后清理）。
 4. **`file_picker` 系统选择器**：能拉起，但未完成「在下载目录选文件」的自动化用例（用浏览器下载 + 书源下载两条路径绕开了）。
+6. **中断的转换任务**（已修复）：进程被回收后书库会残留 `running` 记录，永远显示「转换中 0%」。现在首次加载会把它们标成 `failed` 并提示重新转换（`LocalLibraryStore.reconcileInterruptedConversions`，含单测）。
 5. **arm64 未真机验证**：CI 产物只做结构校验（`unzip -l` 断言 4 个 so）。
 
 ### 10.4 复现命令

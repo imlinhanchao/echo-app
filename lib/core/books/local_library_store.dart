@@ -65,6 +65,49 @@ class LocalLibraryStore {
   Future<void> ensureLoaded() async {
     if (_loaded) return;
     await reload();
+    await _reconcileInterruptedConversions();
+  }
+
+  /// 进程被系统回收/用户强杀后，书库里会残留 status=running 的有声书记录，
+  /// 而对应的转换 worker 已经不存在 —— 表现为书架永远显示「转换中 0%」。
+  /// 首次加载时把它们标成 failed，让用户能重试。
+  Future<int> _reconcileInterruptedConversions() async {
+    const interrupted = <String>{'running', 'converting', 'pending', 'queued'};
+    var changed = 0;
+    final next = <AudiobookInfo>[];
+    for (final a in _audiobooks) {
+      if (interrupted.contains(a.status)) {
+        next.add(
+          AudiobookInfo(
+            id: a.id,
+            status: 'failed',
+            bookId: a.bookId,
+            bookTitle: a.bookTitle,
+            model: a.model,
+            voice: a.voice,
+            speed: a.speed,
+            progress: a.progress,
+            error: '转换被中断（应用退出或被系统回收），请重新转换',
+            format: a.format,
+            durationS: a.durationS,
+            sizeBytes: a.sizeBytes,
+            segments: a.segments,
+            chars: a.chars,
+            audioUrl: a.audioUrl,
+            srtUrl: a.srtUrl,
+            chaptersUrl: a.chaptersUrl,
+          ),
+        );
+        changed++;
+      } else {
+        next.add(a);
+      }
+    }
+    if (changed > 0) {
+      _audiobooks = next;
+      await _persistIndex();
+    }
+    return changed;
   }
 
   Future<void> reload() async {

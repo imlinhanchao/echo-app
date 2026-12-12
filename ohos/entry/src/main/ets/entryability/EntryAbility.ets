@@ -18,8 +18,20 @@ export default class EntryAbility extends FlutterAbility {
   /// 兜底：HarmonyOS fork 在 aggressive GpuReclaim（后台约 1s 触发）后，
   /// 回前台不会重建 onscreen surface，画面全黑（语义树与帧回调正常）。
   /// 这里在回前台时把窗口方向来回切一次，强制系统重建 XComponent surface。
+  private wasBackgrounded: boolean = false;
+
+  onBackground(): void {
+    super.onBackground();
+    this.wasBackgrounded = true;
+  }
+
   onForeground(): void {
     super.onForeground();
+    // 只在「从后台回来」时重建 surface；冷启动不抖动，避免首帧白屏。
+    if (!this.wasBackgrounded) {
+      return;
+    }
+    this.wasBackgrounded = false;
     window.getLastWindow(this.context).then((win) => {
       win.setPreferredOrientation(window.Orientation.LANDSCAPE).then(() => {
         setTimeout(() => {
