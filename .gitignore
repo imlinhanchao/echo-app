@@ -22,3 +22,6 @@ android/.gradle/
 
 # 本地构建缓存（sherpa 预编译包等）
 .tmp/
+
+# 鸿蒙模拟器截图/控件树（harmonyos-emulator-testing 技能产物）
+harmony-shots/

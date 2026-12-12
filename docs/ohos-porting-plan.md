@@ -502,8 +502,8 @@ echo-app/scripts/ohos_verify.sh assert-no-fatal
 
 ### 10.3 已知问题（必须记录）
 
-1. **后台连续播放期间回到前台黑屏**：`startBackgroundRunning` 长时任务激活后，应用回前台时引擎不会重新附着 onscreen surface；语义树正常、日志无异常、Dart 帧回调也在跑，但画面全黑。已在 `_AppLifecycleBridge` 里做「重建根子树 + 多次 `scheduleFrame`」的兜底，只能修复无播放时的回前台。初步定位是 fork 的 surface/长时任务交互问题；下一步需要：给 fork 提 issue，或在 ArkTS 侧在前台时主动停止长时任务（会牺牲后台播放）作为临时开关。
-2. **锁屏/控制中心媒体卡未验证**：AVSession 现在能以 `audio` 类型创建（日志 `[CreateAVSession]`、`hasSession:1`），但未观察到带封面/进度的媒体控制卡；`SetAVPlaybackState` 在模拟器上偶发 `syncExecutor timeout`。
+1. **后台连续播放期间回到前台黑屏（已确认为上游缺陷）**：用 `flutter create` 生成的**原生 Flutter 空工程**在同一模拟器上复现：后台约 1 秒后引擎执行 `GpuReclaim: ExecuteAggressive` → `[Raster] Surface torn down`，回前台时 `GpuReclaim: Rebuilding onscreen context` 却打印 `[Raster] rebuild skipped - onscreen resources already valid`，随后画面全黑（语义树正常、Dart 帧回调正常）。因此这不是 echo 的代码问题，应用侧的 `scheduleFrame`/根子树重建无法修复；需要 fork 侧修 `platform_view_ohos.cpp` 的 aggressive reclaim/restore 判定。详见 `docs/ohos-upstream-issues.md`。`startBackgroundRunning` 长时任务激活后，应用回前台时引擎不会重新附着 onscreen surface；语义树正常、日志无异常、Dart 帧回调也在跑，但画面全黑。已在 `_AppLifecycleBridge` 里做「重建根子树 + 多次 `scheduleFrame`」的兜底，只能修复无播放时的回前台。初步定位是 fork 的 surface/长时任务交互问题；下一步需要：给 fork 提 issue，或在 ArkTS 侧在前台时主动停止长时任务（会牺牲后台播放）作为临时开关。
+2. **锁屏媒体卡未出现**：长时任务通知可以稳定出现（播放中提示「音视频正在播放中，移除通知将中断播放」），但始终没有带封面/上一首/播放/下一首的媒体控制卡。日志显示 `AudioService --> createSession err {"code":401}`，即 AVSession 的 create/activate 链路在模拟器上失败（用 ArkTS 探针单独调用 `createAVSession(ctx,'x','audio')` 是成功的，说明是插件这层某个调用参数在 API 26 上不合法）。需要在真机或更新版 fork 上复测。
 3. **封面缓存丢失**：force-stop 后重启，书架封面需要重新下载（缓存目录在应用 cache，进程被杀后清理）。
 4. **`file_picker` 系统选择器**：能拉起，但未完成「在下载目录选文件」的自动化用例（用浏览器下载 + 书源下载两条路径绕开了）。
 5. **arm64 未真机验证**：CI 产物只做结构校验（`unzip -l` 断言 4 个 so）。
