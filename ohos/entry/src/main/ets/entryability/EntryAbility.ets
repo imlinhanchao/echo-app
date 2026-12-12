@@ -15,6 +15,20 @@ import { GeneratedPluginRegistrant } from '../plugins/GeneratedPluginRegistrant'
 /// - setKeepScreenOn：阅读页保持屏幕常亮；
 /// - setCpuWakeLock：鸿蒙后台播放由长时任务/AVSession 保活，这里直接返回成功。
 export default class EntryAbility extends FlutterAbility {
+  /// 兜底：HarmonyOS fork 在 aggressive GpuReclaim（后台约 1s 触发）后，
+  /// 回前台不会重建 onscreen surface，画面全黑（语义树与帧回调正常）。
+  /// 这里在回前台时把窗口方向来回切一次，强制系统重建 XComponent surface。
+  onForeground(): void {
+    super.onForeground();
+    window.getLastWindow(this.context).then((win) => {
+      win.setPreferredOrientation(window.Orientation.LANDSCAPE).then(() => {
+        setTimeout(() => {
+          win.setPreferredOrientation(window.Orientation.PORTRAIT).catch(() => {});
+        }, 280);
+      }).catch(() => {});
+    }).catch(() => {});
+  }
+
   configureFlutterEngine(flutterEngine: FlutterEngine) {
     super.configureFlutterEngine(flutterEngine);
     GeneratedPluginRegistrant.registerWith(flutterEngine);

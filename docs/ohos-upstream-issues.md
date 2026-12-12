@@ -50,6 +50,10 @@ hdc -t 127.0.0.1:5555 shell aa start -b com.example.probe -a EntryAbility
 **可能修复方向**：`ExecuteRestore` 时如果 `onscreen_surface_released_` 为真（或
 `window_ == nullptr`），强制走 `RebuildOnscreenContext` 而不是直接跳过。
 
+**应用侧临时兜底（echo 已采用，见 `EntryAbility.ets`）**：回前台时把窗口方向切到
+`LANDSCAPE`、280ms 后切回 `PORTRAIT`，强制系统重建 XComponent surface。实测连续
+3 次「后台 4~20s → 回前台」均能正常出画面且进程不重启。
+
 ## 2. AVSession 媒体卡不出现（已在应用侧绕过，保留记录）
 
 **现象**：接入 `audio_service` 0.18.19（CPF-Flutter OHOS 分支）后，长时任务通知正常，
