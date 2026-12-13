@@ -19,6 +19,21 @@ export default class EntryAbility extends FlutterAbility {
   /// 回前台不会重建 onscreen surface，画面全黑（语义树与帧回调正常）。
   /// 这里在回前台时把窗口方向来回切一次，强制系统重建 XComponent surface。
   private wasBackgrounded: boolean = false;
+  private stage: window.WindowStage | null = null;
+
+  onWindowStageCreate(windowStage: window.WindowStage): void {
+    super.onWindowStageCreate(windowStage);
+    this.stage = windowStage;
+    // 窗口底色跟应用深色表面一致，避免布局切换/系统栏过渡时露出白底。
+    windowStage.getMainWindow()
+      .then((win) => {
+        try {
+          win.setWindowBackgroundColor('#0D0E10');
+        } catch (e) {
+        }
+      })
+      .catch(() => {});
+  }
 
   onBackground(): void {
     super.onBackground();
@@ -40,11 +55,15 @@ export default class EntryAbility extends FlutterAbility {
           win.setWindowLayoutFullScreen(false).catch(() => {});
           win.setWindowSystemBarEnable(['status', 'navigation']).catch(() => {});
           win.setWindowSystemBarProperties({
-            statusBarColor: '#000000',
-            navigationBarColor: '#000000',
+            statusBarColor: '#0D0E10',
+            navigationBarColor: '#0D0E10',
             statusBarContentColor: '#FFFFFF',
             navigationBarContentColor: '#FFFFFF',
           }).catch(() => {});
+          try {
+            win.setWindowBackgroundColor('#0D0E10');
+          } catch (e) {
+          }
         }, 260);
       }).catch(() => {});
     }).catch(() => {});

@@ -1,0 +1,107 @@
+Flutter crash report.
+Please report a bug at https://github.com/flutter/flutter/issues.
+
+## command
+
+flutter build hap --debug --target-platform ohos-x64 --no-codesign
+
+## exception
+
+ProcessException: ProcessException: The command failed with exit code 255
+  Command: hvigorw assembleHap -p product=default -p buildMode=debug --no-daemon -p FLUTTER_TARGET=lib/main.dart -p TARGET_PLATFORM=ohos-x64 -p DART_DEFINES=RkxVVFRFUl9WRVJTSU9OPTMuNDEuOQ==,RkxVVFRFUl9DSEFOTkVMPVt1c2VyLWJyYW5jaF0=,RkxVVFRFUl9HSVRfVVJMPWh0dHBzOi8vZ2l0Y29kZS5jb20vb3Blbmhhcm1vbnktdHBjL2ZsdXR0ZXJfZmx1dHRlci5naXQ=,RkxVVFRFUl9GUkFNRVdPUktfUkVWSVNJT049NDQ5NjU4MGFjOA==,RkxVVFRFUl9FTkdJTkVfUkVWSVNJT049NDJkM2Q3NWE1Ng==,RkxVVFRFUl9EQVJUX1ZFUlNJT049My4xMS41 -p DART_OBFUSCATION=false -p TRACK_WIDGET_CREATION=true -p TREE_SHAKE_ICONS=false -p PACKAGE_CONFIG=/home/hancel/project/audio_book/echo-app/.dart_tool/package_config.json
+
+```
+#0      RunResult.throwException (package:flutter_tools/src/base/process.dart:153:5)
+#1      _DefaultProcessUtils.runSync (package:flutter_tools/src/base/process.dart:523:17)
+#2      hvigorwTask (package:flutter_tools/src/ohos/hvigor.dart:131:41)
+#3      assembleHap (package:flutter_tools/src/ohos/hvigor.dart:159:10)
+#4      OhosHvigorBuilder.buildHap (package:flutter_tools/src/ohos/hvigor.dart:430:33)
+<asynchronous suspension>
+#5      BuildHapCommand.runCommand (package:flutter_tools/src/commands/build_hap.dart:86:5)
+<asynchronous suspension>
+#6      FlutterCommand.run.<anonymous closure> (package:flutter_tools/src/runner/flutter_command.dart:1590:27)
+<asynchronous suspension>
+#7      AppContext.run.<anonymous closure> (package:flutter_tools/src/base/context.dart:154:19)
+<asynchronous suspension>
+#8      CommandRunner.runCommand (package:args/command_runner.dart:212:13)
+<asynchronous suspension>
+#9      FlutterCommandRunner.runCommand.<anonymous closure> (package:flutter_tools/src/runner/flutter_command_runner.dart:496:9)
+<asynchronous suspension>
+#10     AppContext.run.<anonymous closure> (package:flutter_tools/src/base/context.dart:154:19)
+<asynchronous suspension>
+#11     FlutterCommandRunner.runCommand (package:flutter_tools/src/runner/flutter_command_runner.dart:431:5)
+<asynchronous suspension>
+#12     FlutterCommandRunner.run.<anonymous closure> (package:flutter_tools/src/runner/flutter_command_runner.dart:307:33)
+<asynchronous suspension>
+#13     run.<anonymous closure>.<anonymous closure> (package:flutter_tools/runner.dart:104:11)
+<asynchronous suspension>
+#14     AppContext.run.<anonymous closure> (package:flutter_tools/src/base/context.dart:154:19)
+<asynchronous suspension>
+#15     main (package:flutter_tools/executable.dart:103:3)
+<asynchronous suspension>
+```
+
+## flutter doctor
+
+```
+[!] Flutter (Channel [user-branch], 3.41.9, on Ubuntu 24.04.5 LTS 7.0.0-44-generic, locale zh_CN.UTF-8) [74ms]
+    ! Flutter version 3.41.9 on channel [user-branch] at /home/hancel/harmonyos/flutter_flutter
+      Currently on an unknown channel. Run `flutter channel` to switch to an official channel.
+      If that doesn't fix the issue, reinstall Flutter by following instructions at https://flutter.dev/setup.
+    ! Upstream repository https://gitcode.com/openharmony-tpc/flutter_flutter.git is not a standard remote.
+      Set environment variable "FLUTTER_GIT_URL" to https://gitcode.com/openharmony-tpc/flutter_flutter.git to dismiss this error.
+    • Framework revision 4496580ac8 (4 周前), 2026-11-17 18:14:59 +0800
+    • Engine revision 42d3d75a56
+    • Dart version 3.11.5
+    • DevTools version 2.54.1
+    • Feature flags: enable-ohos, enable-web, enable-linux-desktop, enable-macos-desktop, enable-windows-desktop, enable-android, enable-ios, cli-animations, enable-native-assets, omit-legacy-version-file, enable-lldb-debugging, enable-uiscene-migration
+    • If those were intentional, you can disregard the above warnings; however it is recommended to use "git" directly to perform update checks and upgrades.
+
+[✓] HarmonyOS toolchain - develop for HarmonyOS devices [781ms]
+    • OpenHarmony Sdk at /home/hancel/harmonyos/command-line-tools/sdk, available api versions has [26:default]
+    • Ohpm version 26.0.0.630
+    • Node version v24.14.1
+    • Hvigorw binary at /home/hancel/harmonyos/command-line-tools/bin/hvigorw
+
+[!] Android toolchain - develop for Android devices (Android SDK version 36.0.0) [302ms]
+    • Android SDK at /home/hancel/Android/Sdk
+    • Emulator version 37.2.13.0 (build_id 16740729) (CL:N/A)
+    ✗ cmdline-tools component is missing.
+      Try installing or updating Android Studio.
+      Alternatively, download the tools from https://developer.android.com/studio#command-line-tools-only and make sure to set the ANDROID_HOME environment variable.
+      See https://developer.android.com/studio/command-line for more details.
+    ✗ Android license status unknown.
+      Run `flutter doctor --android-licenses` to accept the SDK licenses.
+      See https://flutter.dev/to/linux-android-setup for more details.
+
+[✓] Chrome - develop for the web [16ms]
+    • Chrome at google-chrome
+
+[✗] Linux toolchain - develop for Linux desktop [295ms]
+    • clang version 21.0.0 (https://github.com/swiftlang/llvm-project.git fb5f84d903a3b4e7aea15cd5666598a46f56c833)
+    • cmake version 3.28.3
+    ✗ ninja is required for Linux development.
+      It is likely available from your distribution (e.g.: apt install ninja-build), or can be downloaded from https://github.com/ninja-build/ninja/releases
+    • pkg-config version 1.8.1
+    ! Unable to access driver information using 'eglinfo'.
+      It is likely available from your distribution (e.g.: apt install mesa-utils)
+
+[✓] Proxy Configuration [59ms]
+    • HTTP_PROXY is set
+    • NO_PROXY is localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;172.21.*;172.22.*;172.23.*;172.24.*;172.25.*;172.26.*;172.27.*;172.28.*;172.29.*;172.30.*;172.31.*;192.168.*,localhost,127.0.0.1,::1,[::1]
+    • NO_PROXY contains localhost
+    • NO_PROXY contains 127.0.0.1
+    • NO_PROXY contains ::1
+
+[✓] Connected device (5 available) [3.7s]
+    • 1b384cdc (mobile)             • 1b384cdc             • unsupported    • Android null (API null) (unsupported)
+    • 127.0.0.1:5555 (mobile)       • 127.0.0.1:5555       • ohos-x64       • Ohos OpenHarmony-7.0.0.105 (API 26)
+    • 192.168.50.157:38647 (mobile) • 192.168.50.157:38647 • ohos-arm64     • Ohos OpenHarmony-7.0.0.111 (API 26)
+    • Linux (desktop)               • linux                • linux-x64      • Ubuntu 24.04.5 LTS 7.0.0-44-generic
+    • Chrome (web)                  • chrome               • web-javascript • Google Chrome 158.0.8127.107
+
+[✓] Network resources [2.3s]
+    • All expected network resources are available.
+
+! Doctor found issues in 3 categories.
+```
