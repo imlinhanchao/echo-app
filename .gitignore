@@ -25,3 +25,10 @@ android/.gradle/
 
 # 鸿蒙模拟器截图/控件树（harmonyos-emulator-testing 技能产物）
 harmony-shots/
+# HarmonyOS 构建产物（vendor 包内也会生成）
+**/BuildProfile.ets
+**/oh-package-lock.json5
+**/.hvigor/
+**/oh_modules/
+**/node_modules/
+packages/*/ohos/build/

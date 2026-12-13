@@ -45,7 +45,16 @@ scripts/ohos_verify.sh assert-no-fatal
 | 9 | 离线转有声书 | Tenniel 1 章 → 2:11 M4A，播放/字幕/进度正常 | ✅ |
 | 10 | 端侧 TTS 模型 | 自定义镜像下载 MeloTTS（182MB）并安装成功 | ✅ |
 
-## 3. 已知限制
+## 3. 真机（HBN-AL00，HarmonyOS 7.0.0.111，API 26）
+
+- 签名：`devecocli auth login` + `devecocli signature generate --type debug`，
+  详见 `docs/ohos-signing.md`
+- 安装：`entry-default-signed.hap`（46.4MB，arm64，0.4.7+407）→ `install bundle successfully`
+- 启动：引导页「欢迎使用回声」渲染正常；hilog 无 FATAL / MissingPluginException
+- 说明：该签名配置**不入库**（`build-profile.json5` 保持 `signingConfigs: []`），
+  需要重新签名构建时按 `docs/ohos-signing.md` 再生成一次
+
+## 4. 已知限制
 
 1. **arm64 未真机验证**：release HAP 只做了结构校验（`unzip -l` 断言 so 存在、`pack.info` 版本正确），本机无鸿蒙真机。
 2. **CI 未实跑**：`build-harmonyos` job 需要 push 分支到 GitHub 后手动 dispatch 才能验证；本地已验证其核心命令（fork 构建 + 版本号透传）。
