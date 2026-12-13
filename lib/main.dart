@@ -136,15 +136,13 @@ class _AppLifecycleBridgeState extends State<_AppLifecycleBridge>
     super.dispose();
   }
 
-  int _epoch = 0;
-
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      // HarmonyOS fork 的一个坑：应用从后台回前台时引擎会重建 onscreen surface，
-      // 但不会主动排下一帧（尤其伴随长时任务/后台播放时），界面会停在黑屏
-      // （语义树正常、日志无异常）。这里重建根子树并多次排帧，逼引擎重绘。
-      if (mounted) setState(() => _epoch++);
+      // 回前台时补排几帧，帮助引擎在 HarmonyOS 上恢复绘制。
+      // 注意：不能在这里重建根子树（例如给 MaterialApp 换 Key）——那会把
+      // Navigator 一起重建，用户「进入某个页面后切走再回来」会被弹回首页。
+      // surface 重建由 EntryAbility.onForeground 的方向切换负责。
       WidgetsBinding.instance.scheduleFrame();
       for (final ms in <int>[120, 400, 1000]) {
         Future<void>.delayed(Duration(milliseconds: ms), () {
@@ -163,8 +161,7 @@ class _AppLifecycleBridgeState extends State<_AppLifecycleBridge>
   }
 
   @override
-  Widget build(BuildContext context) =>
-      KeyedSubtree(key: ValueKey<int>(_epoch), child: widget.child);
+  Widget build(BuildContext context) => widget.child;
 }
 
 /// 单机版入口网关：首次启动进入两步引导页（配置 ebook-api + 语音模型，均可跳过），
