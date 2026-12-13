@@ -32,3 +32,6 @@ harmony-shots/
 **/oh_modules/
 **/node_modules/
 packages/*/ohos/build/
+
+# Flutter tool 崩溃日志
+flutter_0*.log
