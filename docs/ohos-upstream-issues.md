@@ -50,9 +50,11 @@ hdc -t 127.0.0.1:5555 shell aa start -b com.example.probe -a EntryAbility
 **可能修复方向**：`ExecuteRestore` 时如果 `onscreen_surface_released_` 为真（或
 `window_ == nullptr`），强制走 `RebuildOnscreenContext` 而不是直接跳过。
 
-**应用侧临时兜底（echo 已采用，见 `EntryAbility.ets`）**：回前台时把窗口方向切到
-`LANDSCAPE`、280ms 后切回 `PORTRAIT`，强制系统重建 XComponent surface。实测连续
-3 次「后台 4~20s → 回前台」均能正常出画面且进程不重启。
+**应用侧临时兜底（echo 已采用，见 `EntryAbility.ets`）**：回前台时做一次
+`setWindowLayoutFullScreen(true)` → 260ms 后 `false` 的布局切换，并恢复系统栏/状态栏颜色，
+强制系统重建 XComponent surface。实测多次「后台 4~20s → 回前台」均能正常出画面、
+进程不重启，且不会引起横竖屏旋转（早期用 LANDSCAPE↔PORTRAIT 的方案会有可见旋转，
+已弃用）。
 
 ## 2. AVSession 媒体卡不出现（已在应用侧绕过，保留记录）
 

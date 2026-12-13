@@ -33,10 +33,19 @@ export default class EntryAbility extends FlutterAbility {
     }
     this.wasBackgrounded = false;
     window.getLastWindow(this.context).then((win) => {
-      win.setPreferredOrientation(window.Orientation.LANDSCAPE).then(() => {
+      // 通过一次「全屏 ↔ 非全屏」布局切换逼系统重建 XComponent surface（不旋转屏幕）。
+      // 之后恢复系统栏并重设状态栏颜色，避免顶部留下白条。
+      win.setWindowLayoutFullScreen(true).then(() => {
         setTimeout(() => {
-          win.setPreferredOrientation(window.Orientation.PORTRAIT).catch(() => {});
-        }, 280);
+          win.setWindowLayoutFullScreen(false).catch(() => {});
+          win.setWindowSystemBarEnable(['status', 'navigation']).catch(() => {});
+          win.setWindowSystemBarProperties({
+            statusBarColor: '#000000',
+            navigationBarColor: '#000000',
+            statusBarContentColor: '#FFFFFF',
+            navigationBarContentColor: '#FFFFFF',
+          }).catch(() => {});
+        }, 260);
       }).catch(() => {});
     }).catch(() => {});
   }
