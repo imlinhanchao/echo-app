@@ -18,6 +18,10 @@ import '../../design/echo_ambient.dart';
 import '../../design/echo_metrics.dart';
 import '../../design/echo_surfaces.dart';
 import '../../design/echo_tokens.dart';
+import '../ai/ai_provider_settings_page.dart';
+import '../ai/ai_providers_controller.dart';
+import '../backup/data_backup_controller.dart';
+import '../backup/data_backup_page.dart';
 import '../book_sources/book_sources_page.dart';
 import '../discover/discover_controller.dart';
 import '../settings/discover_settings_page.dart';
@@ -103,6 +107,48 @@ class ProfilePage extends ConsumerWidget {
         const EchoSectionHeader(title: '离线存储'),
         const SizedBox(height: 10),
         const _OfflineOverviewCard(),
+        const SizedBox(height: EchoMetrics.space3),
+
+        // AI 阅读助手
+        const EchoSectionHeader(title: 'AI 阅读助手'),
+        const SizedBox(height: 10),
+        EchoGroupedCard(
+          children: [
+            Consumer(
+              builder: (context, ref, _) {
+                final aiState = ref.watch(aiProvidersProvider);
+                final active = aiState.activeProfile;
+                final subtitle = active == null
+                    ? '配置 OpenAI 兼容供应商，划词即可释义或提问'
+                    : '当前：${active.displayName} · ${active.model}';
+                return ListTile(
+                  key: const Key('profile_ai_providers'),
+                  leading: Icon(
+                    Icons.auto_awesome_outlined,
+                    size: 21,
+                    color: tokens.textPrimary,
+                  ),
+                  title: const Text('AI 供应商与划词助手'),
+                  subtitle: Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.bodySmall?.copyWith(fontSize: 12.5),
+                  ),
+                  trailing: Icon(
+                    Icons.chevron_right_rounded,
+                    color: tokens.textDisabled,
+                  ),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const AiProviderSettingsPage(),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
         const SizedBox(height: EchoMetrics.space3),
 
         // 语音与播放组
@@ -299,6 +345,40 @@ class ProfilePage extends ConsumerWidget {
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute<void>(
                       builder: (_) => const DiscoverSettingsPage(),
+                    ),
+                  ),
+                );
+              },
+            ),
+            Consumer(
+              builder: (context, ref, _) {
+                final pendingCount = ref.watch(
+                  dataBackupControllerProvider.select(
+                    (s) => s.pendingBooks.length,
+                  ),
+                );
+                final subtitle = pendingCount > 0
+                    ? '有 $pendingCount 本书源书籍待恢复下载'
+                    : '导出/导入书源、划线、进度与书籍';
+                return ListTile(
+                  key: const Key('profile_data_backup'),
+                  leading: Icon(
+                    Icons.import_export_rounded,
+                    size: 20,
+                    color: tokens.textPrimary,
+                  ),
+                  title: const Text('数据备份与迁移'),
+                  subtitle: Text(
+                    subtitle,
+                    style: textTheme.bodySmall?.copyWith(fontSize: 12.5),
+                  ),
+                  trailing: Icon(
+                    Icons.chevron_right_rounded,
+                    color: tokens.textDisabled,
+                  ),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const DataBackupPage(),
                     ),
                   ),
                 );

@@ -115,6 +115,7 @@ class LibraryBook {
     this.language = '',
     this.format = '',
     this.sizeBytes = 0,
+    this.fileHash = '',
     this.coverUrl = '',
     this.description = '',
     this.status = '',
@@ -134,6 +135,7 @@ class LibraryBook {
     language: json['language'] as String? ?? '',
     format: json['format'] as String? ?? '',
     sizeBytes: (json['size_bytes'] as num?)?.toInt() ?? 0,
+    fileHash: json['file_hash'] as String? ?? '',
     coverUrl: json['cover_url'] as String? ?? '',
     description: json['description'] as String? ?? '',
     status: json['status'] as String? ?? '',
@@ -149,9 +151,27 @@ class LibraryBook {
   final String language;
   final String format;
   final int sizeBytes;
+  final String fileHash;
   final String coverUrl;
   final String description;
   final String status;
+
+  LibraryBook copyWith({String? fileHash}) => LibraryBook(
+    id: id,
+    provider: provider,
+    providerBookId: providerBookId,
+    title: title,
+    authors: authors,
+    year: year,
+    publisher: publisher,
+    language: language,
+    format: format,
+    sizeBytes: sizeBytes,
+    fileHash: fileHash ?? this.fileHash,
+    coverUrl: coverUrl,
+    description: description,
+    status: status,
+  );
 }
 
 /// 对应 `GET /api/library/{id}`：`{"book":{...},"audiobooks":[...]}`

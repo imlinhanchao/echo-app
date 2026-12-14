@@ -12,6 +12,7 @@ import 'package:echo/core/api/models.dart';
 import 'package:echo/core/audio/chunked_player_controller.dart';
 import 'package:echo/core/audio/live_tts_player_controller.dart';
 import 'package:echo/core/auth/token_store.dart';
+import 'package:echo/core/books/book_file_hash.dart';
 import 'package:echo/core/books/local_library_store.dart';
 import 'package:echo/core/notes/reading_annotation_store.dart';
 import 'package:echo/core/reader/reading_store.dart';
@@ -988,7 +989,7 @@ void main() {
 
       final secondHeAnn = ReadingAnnotation(
         id: 'ann_he2',
-        bookId: 1,
+        bookHash: 'test-book-1',
         chapterIndex: 0,
         startOffset: secondHeSel.startOffset,
         endOffset: secondHeSel.endOffset,
@@ -1043,7 +1044,7 @@ void main() {
       );
       final multiLineAnn = ReadingAnnotation(
         id: 'ann_ml_zh',
-        bookId: 1,
+        bookHash: 'test-book-1',
         chapterIndex: 0,
         startOffset: multiLineSel.startOffset,
         endOffset: multiLineSel.endOffset,
@@ -1095,7 +1096,7 @@ void main() {
       final crossSel = resolveOriginalSelectionForPage(page, crossStart, crossEnd);
       final crossAnn = ReadingAnnotation(
         id: 'ann_cross_zh',
-        bookId: 1,
+        bookHash: 'test-book-1',
         chapterIndex: 0,
         startOffset: crossSel.startOffset,
         endOffset: crossSel.endOffset,
@@ -1123,7 +1124,7 @@ void main() {
       expect(subSel.quote, isNot(contains('他')));
       final subAnn = ReadingAnnotation(
         id: 'ann_sub_en',
-        bookId: 1,
+        bookHash: 'test-book-1',
         chapterIndex: 0,
         startOffset: subSel.startOffset,
         endOffset: subSel.endOffset,
@@ -1206,7 +1207,7 @@ void main() {
       expect(untransSel.quote, 'proud');
       final untransAnn = ReadingAnnotation(
         id: 'ann_untrans',
-        bookId: 1,
+        bookHash: 'test-book-1',
         chapterIndex: 0,
         startOffset: untransSel.startOffset,
         endOffset: untransSel.endOffset,
@@ -1242,7 +1243,7 @@ void main() {
         final now = DateTime.utc(2026, 11, 27, 13, 0);
         return ReadingAnnotation(
           id: 'ann_${quote.hashCode}',
-          bookId: 1,
+          bookHash: 'test-book-1',
           chapterIndex: 0,
           startOffset: pairs.first.origStartChar,
           endOffset: pairs.last.origEndChar,
@@ -2707,6 +2708,7 @@ void main() {
       final segs = splitChapterSentences(chapterText);
       expect(segs.length, 1);
       const zhText = '老少校，在庄园农场里享有极高的声望，以至于大家都愿意认真聆听他的讲话。';
+      final bookHash = BookFileHash.ofBytes(utf8.encode(chapterText));
 
       final cache = MemoryTranslationCacheStore();
       await cache.writeBookPrefs(
@@ -2763,10 +2765,11 @@ void main() {
       );
       addTearDown(container.dispose);
 
-      const book = LibraryBook(
+      final book = LibraryBook(
         id: 82,
         title: 'Animal Farm Highlight',
         format: 'epub',
+        fileHash: bookHash,
       );
 
       await tester.pumpWidget(
@@ -2774,7 +2777,7 @@ void main() {
           container: container,
           child: MaterialApp(
             theme: buildEchoTheme(Brightness.dark, tokens),
-            home: const ReaderPageView(book: book),
+            home: ReaderPageView(book: book),
           ),
         ),
       );
@@ -2863,7 +2866,7 @@ void main() {
       await tester.tap(find.byKey(const Key('selection_action_highlight')));
       await tester.pumpAndSettle();
 
-      final zhSaved = await annotationStore.listForBook(82);
+      final zhSaved = await annotationStore.listForBook(bookHash);
       expect(zhSaved.length, 1);
       expect(zhSaved.first.target, ReadingAnnotationTarget.translation);
       expect(zhSaved.first.quote, contains('庄园农场'));
@@ -2896,7 +2899,7 @@ void main() {
       await tester.tap(find.byKey(const Key('selection_action_highlight')));
       await tester.pumpAndSettle();
 
-      final bothSaved = await annotationStore.listForBook(82);
+      final bothSaved = await annotationStore.listForBook(bookHash);
       expect(bothSaved.length, 2);
       final enSaved = bothSaved.firstWhere(
         (a) => a.target == ReadingAnnotationTarget.original,
@@ -2953,13 +2956,14 @@ void main() {
         );
 
         final annotationStore = MemoryReadingAnnotationStore();
+        final bookHash = BookFileHash.ofBytes(utf8.encode(chapterText));
         if (preloadAnnotation) {
           final startInZh0 = zh0.indexOf('在庄园农场里');
           final now = DateTime.utc(2026, 11, 27, 14, 0);
           await annotationStore.upsert(
             ReadingAnnotation(
               id: 'pre_zh_1',
-              bookId: bookId,
+              bookHash: bookHash,
               chapterIndex: 0,
               startOffset: segs[0].startChar,
               endOffset: segs[0].endChar,
@@ -3028,6 +3032,7 @@ void main() {
                   id: bookId,
                   title: 'Aligned Bilingual Book $bookId',
                   format: 'epub',
+                  fileHash: bookHash,
                 ),
               ),
             ),
@@ -3097,7 +3102,7 @@ void main() {
           await tester.pumpAndSettle();
         }
 
-        final saved = await annotationStore.listForBook(bookId);
+        final saved = await annotationStore.listForBook(bookHash);
         expect(saved.length, 1);
         expect(saved.first.hasAlignedOrigRange, isTrue);
         final expectedSub = chapterText.substring(

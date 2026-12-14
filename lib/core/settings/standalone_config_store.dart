@@ -419,6 +419,34 @@ class StandaloneConfigController extends StateNotifier<StandaloneConfig> {
     );
   }
 
+  Future<void> applyDiscoverBackup({
+    String? configUrl,
+    String? sourceId,
+    List<String>? disabledSourceIds,
+  }) {
+    final nextUrl = (configUrl != null && configUrl.trim().isNotEmpty)
+        ? configUrl.trim()
+        : state.discoverConfigUrl;
+    final nextSourceId = (sourceId != null && sourceId.trim().isNotEmpty)
+        ? sourceId.trim()
+        : state.discoverSourceId;
+    final nextDisabled = disabledSourceIds != null
+        ? List<String>.unmodifiable(
+            <String>{
+              ...state.disabledDiscoverSourceIds,
+              ...disabledSourceIds.map((e) => e.trim()).where((e) => e.isNotEmpty),
+            },
+          )
+        : state.disabledDiscoverSourceIds;
+    return _commit(
+      state.copyWith(
+        discoverConfigUrl: nextUrl,
+        discoverSourceId: nextSourceId,
+        disabledDiscoverSourceIds: nextDisabled,
+      ),
+    );
+  }
+
   Future<void> setUpdateMirrorMode(String modeId) =>
       _commit(state.copyWith(updateMirrorMode: modeId.trim()));
 

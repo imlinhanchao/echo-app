@@ -86,6 +86,7 @@ class JustAudioEngine implements AudioEngine, QueueAudioEngine {
   JustAudioEngine({AudioPlayer? player}) : _player = player ?? AudioPlayer();
 
   final AudioPlayer _player;
+  // ignore: deprecated_member_use
   ConcatenatingAudioSource? _playlist;
 
   @override
@@ -131,6 +132,7 @@ class JustAudioEngine implements AudioEngine, QueueAudioEngine {
   }) async {
     if (uris.isEmpty) return;
     final safeIdx = initialIndex.clamp(0, uris.length - 1);
+    // ignore: deprecated_member_use
     final playlist = ConcatenatingAudioSource(
       useLazyPreparation: true,
       children: uris.map((u) => AudioSource.uri(u)).toList(),

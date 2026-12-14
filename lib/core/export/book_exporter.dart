@@ -28,10 +28,12 @@ abstract final class BookExporter {
   /// 调起系统分享面板。
   static Future<void> share(String path, {String? title}) async {
     try {
-      await Share.shareXFiles(
-        <XFile>[XFile(path)],
-        subject: title,
-        text: title,
+      await SharePlus.instance.share(
+        ShareParams(
+          files: <XFile>[XFile(path)],
+          subject: title,
+          text: title,
+        ),
       );
     } catch (_) {
       // 分享失败时文件已保存在本地

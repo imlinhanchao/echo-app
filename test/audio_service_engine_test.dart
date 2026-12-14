@@ -76,6 +76,7 @@ class _FakeEchoPlayerAdapter implements EchoPlayerAdapter {
     Duration? initialPosition,
     int? initialIndex,
   }) async {
+    // ignore: deprecated_member_use
     if (source is ConcatenatingAudioSource) {
       _queueLength = source.children.length;
       _currentIndex = initialIndex ?? 0;

@@ -7,6 +7,7 @@ import '../../core/api/models.dart';
 import '../../core/audio/chunked_player_controller.dart';
 import '../../core/audio/live_tts_player_controller.dart';
 import '../../core/book_sources/book_source_manager.dart';
+import '../../core/books/book_file_hash.dart';
 import '../../core/export/book_exporter.dart';
 import '../../core/notes/reading_annotation_store.dart';
 import '../../core/offline/offline_store.dart';
@@ -228,7 +229,10 @@ class _BookDetailPageState extends ConsumerState<BookDetailPage> {
         liveState.hasBook &&
         liveState.book?.id == book.id &&
         (liveState.isPlaying || liveState.isSynthesizing);
-    final annotations = ref.watch(bookAnnotationsProvider(book.id));
+    final bookHash = BookFileHash.isValid(book.fileHash) ? book.fileHash : null;
+    final annotations = bookHash == null
+        ? const <ReadingAnnotation>[]
+        : ref.watch(bookAnnotationsProvider(bookHash));
     final authorText = book.authors.isNotEmpty
         ? book.authors.join(', ')
         : '未知作者';
@@ -538,7 +542,7 @@ class _BookDetailPageState extends ConsumerState<BookDetailPage> {
                         borderRadius: BorderRadius.circular(14),
                         onTap: () => showBookAnnotationsSheet(
                           context: context,
-                          bookId: book.id,
+                          bookHash: bookHash!,
                           onJumpTo: (ann) {
                             Navigator.of(context).push(
                               MaterialPageRoute<void>(

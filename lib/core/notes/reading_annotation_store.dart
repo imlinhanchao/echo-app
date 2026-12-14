@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../books/book_file_hash.dart';
 import '../reader/reading_store.dart'
     show BilingualDisplayRun, BilingualPageBlock, BilingualRunKind, ReaderPage;
 
@@ -48,12 +49,16 @@ enum ReadingAnnotationTarget {
   }
 }
 
-/// 一条阅读划线 / 读书笔记记录（按章节号 + 章内字符偏移精确定位，双语下附加译文句内偏移）。
+/// 一条阅读划线 / 读书笔记记录（按源文件 SHA-256 + 章节号 + 章内字符偏移精确定位，
+/// 双语下附加译文句内偏移）。
+///
+/// [bookHash] 是书籍源文件的 SHA-256，而不是本地书 ID —— 同一本书在换设备、
+/// 重新导入后仍能对回自己的划线（划线数据本身仍通过备份/同步迁移）。
 @immutable
 class ReadingAnnotation {
   const ReadingAnnotation({
     required this.id,
-    required this.bookId,
+    required this.bookHash,
     required this.chapterIndex,
     required this.startOffset,
     required this.endOffset,
@@ -86,7 +91,7 @@ class ReadingAnnotation {
         rawAlignedEnd > rawAlignedStart;
     return ReadingAnnotation(
       id: json['id'] as String? ?? '',
-      bookId: (json['book_id'] as num?)?.toInt() ?? 0,
+      bookHash: json['book_hash'] as String? ?? '',
       chapterIndex: (json['chapter_index'] as num?)?.toInt() ?? 0,
       startOffset: math.min(rawStart, rawEnd),
       endOffset: math.max(rawStart, rawEnd),
@@ -105,7 +110,7 @@ class ReadingAnnotation {
   }
 
   final String id;
-  final int bookId;
+  final String bookHash;
   final int chapterIndex;
   final int startOffset;
   final int endOffset;
@@ -130,7 +135,7 @@ class ReadingAnnotation {
 
   ReadingAnnotation copyWith({
     String? id,
-    int? bookId,
+    String? bookHash,
     int? chapterIndex,
     int? startOffset,
     int? endOffset,
@@ -149,7 +154,7 @@ class ReadingAnnotation {
   }) {
     return ReadingAnnotation(
       id: id ?? this.id,
-      bookId: bookId ?? this.bookId,
+      bookHash: bookHash ?? this.bookHash,
       chapterIndex: chapterIndex ?? this.chapterIndex,
       startOffset: startOffset ?? this.startOffset,
       endOffset: endOffset ?? this.endOffset,
@@ -173,7 +178,7 @@ class ReadingAnnotation {
 
   Map<String, dynamic> toJson() => <String, dynamic>{
     'id': id,
-    'book_id': bookId,
+    'book_hash': bookHash,
     'chapter_index': chapterIndex,
     'start_offset': startOffset,
     'end_offset': endOffset,
@@ -199,26 +204,42 @@ int _compareAnnotations(ReadingAnnotation a, ReadingAnnotation b) {
   return a.createdAt.compareTo(b.createdAt);
 }
 
-/// 书籍划线与笔记持久化接口。
+/// 书籍划线与笔记持久化接口（按书籍源文件 SHA-256 分片）。
 abstract class ReadingAnnotationStore {
-  Future<List<ReadingAnnotation>> listForBook(int bookId);
+  Future<List<ReadingAnnotation>> listForBook(String bookHash);
+  Future<Map<String, List<ReadingAnnotation>>> exportAll();
   Future<ReadingAnnotation> upsert(ReadingAnnotation annotation);
-  Future<void> delete(int bookId, String annotationId);
-  Future<void> deleteAllForBook(int bookId);
+  Future<void> delete(String bookHash, String annotationId);
+  Future<void> deleteAllForBook(String bookHash);
 }
 
 /// 基于本地 JSON 文件的按书分片划线/笔记存储。
 ///
-/// 无平台文档目录权限（如纯 Widget 单元测试环境）时自动退回内存存储，确保不阻塞或崩溃。
+/// 文件名使用书籍源文件哈希（`book_<sha256>.json`），不再依赖本地书 ID。
+/// 写操作串行排队并通过临时文件原子替换落盘，避免并发丢写与半截 JSON。
+/// 无平台文档目录权限（如纯 Widget 单元测试环境）时自动退回内存存储。
 class PersistentReadingAnnotationStore implements ReadingAnnotationStore {
   PersistentReadingAnnotationStore({Directory? rootDirOverride})
     : _rootDirOverride = rootDirOverride;
 
   final Directory? _rootDirOverride;
-  final Map<int, List<ReadingAnnotation>> _memoryFallback =
-      <int, List<ReadingAnnotation>>{};
+  final Map<String, List<ReadingAnnotation>> _memoryFallback =
+      <String, List<ReadingAnnotation>>{};
   Directory? _cachedRoot;
   bool _useMemoryFallback = false;
+  Future<void> _opChain = Future<void>.value();
+
+  Future<T> _serialized<T>(Future<T> Function() action) {
+    final completer = Completer<T>();
+    _opChain = _opChain.then((_) async {
+      try {
+        completer.complete(await action());
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
 
   Future<Directory?> _ensureRoot() async {
     if (_useMemoryFallback) return null;
@@ -239,16 +260,15 @@ class PersistentReadingAnnotationStore implements ReadingAnnotationStore {
     }
   }
 
-  File _bookFile(Directory root, int bookId) =>
-      File(p.join(root.path, 'book_$bookId.json'));
+  File _bookFile(Directory root, String bookHash) =>
+      File(p.join(root.path, 'book_$bookHash.json'));
 
   List<ReadingAnnotation> _sortedCopy(Iterable<ReadingAnnotation> items) {
     final list = items.toList()..sort(_compareAnnotations);
     return List<ReadingAnnotation>.unmodifiable(list);
   }
 
-  Future<List<ReadingAnnotation>> _readFile(Directory root, int bookId) async {
-    final file = _bookFile(root, bookId);
+  Future<List<ReadingAnnotation>> _readAnnotationsFile(File file) async {
     if (!await file.exists()) return const <ReadingAnnotation>[];
     try {
       final raw = await file.readAsString();
@@ -265,139 +285,237 @@ class PersistentReadingAnnotationStore implements ReadingAnnotationStore {
     }
   }
 
+  Future<List<ReadingAnnotation>> _readFile(Directory root, String bookHash) =>
+      _readAnnotationsFile(_bookFile(root, bookHash));
+
   Future<void> _writeFile(
     Directory root,
-    int bookId,
+    String bookHash,
     List<ReadingAnnotation> items,
   ) async {
-    final file = _bookFile(root, bookId);
+    final file = _bookFile(root, bookHash);
+    final tmpFile = File('${file.path}.tmp');
     final payload = jsonEncode(items.map((e) => e.toJson()).toList());
-    await file.writeAsString(payload, flush: true);
-  }
-
-  @override
-  Future<List<ReadingAnnotation>> listForBook(int bookId) async {
-    final root = await _ensureRoot();
-    if (root == null) {
-      return _sortedCopy(_memoryFallback[bookId] ?? const <ReadingAnnotation>[]);
-    }
-    return _readFile(root, bookId);
-  }
-
-  @override
-  Future<ReadingAnnotation> upsert(ReadingAnnotation annotation) async {
-    final root = await _ensureRoot();
-    if (root == null) {
-      final list = List<ReadingAnnotation>.from(
-        _memoryFallback[annotation.bookId] ?? const <ReadingAnnotation>[],
-      );
-      list.removeWhere((a) => a.id == annotation.id);
-      list.add(annotation);
-      _memoryFallback[annotation.bookId] = _sortedCopy(list);
-      return annotation;
-    }
-    final list = List<ReadingAnnotation>.from(
-      await _readFile(root, annotation.bookId),
-    );
-    list.removeWhere((a) => a.id == annotation.id);
-    list.add(annotation);
-    await _writeFile(root, annotation.bookId, _sortedCopy(list));
-    return annotation;
-  }
-
-  @override
-  Future<void> delete(int bookId, String annotationId) async {
-    final root = await _ensureRoot();
-    if (root == null) {
-      final list = _memoryFallback[bookId];
-      if (list == null) return;
-      final next = list.where((a) => a.id != annotationId).toList();
-      if (next.isEmpty) {
-        _memoryFallback.remove(bookId);
-      } else {
-        _memoryFallback[bookId] = _sortedCopy(next);
-      }
-      return;
-    }
-    final list = await _readFile(root, bookId);
-    final next = list.where((a) => a.id != annotationId).toList();
-    if (next.isEmpty) {
-      final file = _bookFile(root, bookId);
+    await tmpFile.writeAsString(payload, flush: true);
+    try {
+      await tmpFile.rename(file.path);
+    } on FileSystemException {
       if (await file.exists()) {
         await file.delete();
       }
-    } else {
-      await _writeFile(root, bookId, _sortedCopy(next));
+      await tmpFile.rename(file.path);
     }
   }
 
   @override
-  Future<void> deleteAllForBook(int bookId) async {
-    final root = await _ensureRoot();
-    if (root == null) {
-      _memoryFallback.remove(bookId);
-      return;
+  Future<List<ReadingAnnotation>> listForBook(String bookHash) {
+    if (!BookFileHash.isValid(bookHash)) {
+      return Future<List<ReadingAnnotation>>.value(const <ReadingAnnotation>[]);
     }
-    final file = _bookFile(root, bookId);
-    if (await file.exists()) {
-      await file.delete();
+    return _serialized(() async {
+      final root = await _ensureRoot();
+      if (root == null) {
+        return _sortedCopy(
+          _memoryFallback[bookHash] ?? const <ReadingAnnotation>[],
+        );
+      }
+      return _readFile(root, bookHash);
+    });
+  }
+
+  static final RegExp _bookFilePattern = RegExp(
+    r'^book_([0-9a-f]{64})\.json$',
+  );
+
+  @override
+  Future<Map<String, List<ReadingAnnotation>>> exportAll() {
+    return _serialized(() async {
+      final root = await _ensureRoot();
+      if (root == null) {
+        final out = <String, List<ReadingAnnotation>>{};
+        for (final entry in _memoryFallback.entries) {
+          if (BookFileHash.isValid(entry.key) && entry.value.isNotEmpty) {
+            out[entry.key] = _sortedCopy(entry.value);
+          }
+        }
+        return Map<String, List<ReadingAnnotation>>.unmodifiable(out);
+      }
+      if (!await root.exists()) {
+        return const <String, List<ReadingAnnotation>>{};
+      }
+      final out = <String, List<ReadingAnnotation>>{};
+      await for (final entity in root.list(followLinks: false)) {
+        if (entity is! File) continue;
+        final name = p.basename(entity.path);
+        final match = _bookFilePattern.firstMatch(name);
+        if (match == null) continue;
+        final hash = match.group(1)!;
+        final items = await _readAnnotationsFile(entity);
+        if (items.isNotEmpty) {
+          out[hash] = items;
+        }
+      }
+      return Map<String, List<ReadingAnnotation>>.unmodifiable(out);
+    });
+  }
+
+  @override
+  Future<ReadingAnnotation> upsert(ReadingAnnotation annotation) {
+    final bookHash = annotation.bookHash;
+    if (!BookFileHash.isValid(bookHash)) {
+      throw ArgumentError.value(
+        bookHash,
+        'bookHash',
+        'book_hash 必须是 64 位小写十六进制 SHA-256',
+      );
     }
+    return _serialized(() async {
+      final root = await _ensureRoot();
+      if (root == null) {
+        final list = List<ReadingAnnotation>.from(
+          _memoryFallback[bookHash] ?? const <ReadingAnnotation>[],
+        );
+        list.removeWhere((a) => a.id == annotation.id);
+        list.add(annotation);
+        _memoryFallback[bookHash] = _sortedCopy(list);
+        return annotation;
+      }
+      final list = List<ReadingAnnotation>.from(await _readFile(root, bookHash));
+      list.removeWhere((a) => a.id == annotation.id);
+      list.add(annotation);
+      await _writeFile(root, bookHash, _sortedCopy(list));
+      return annotation;
+    });
+  }
+
+  @override
+  Future<void> delete(String bookHash, String annotationId) {
+    if (!BookFileHash.isValid(bookHash)) {
+      return Future<void>.value();
+    }
+    return _serialized(() async {
+      final root = await _ensureRoot();
+      if (root == null) {
+        final list = _memoryFallback[bookHash];
+        if (list == null) return;
+        final next = list.where((a) => a.id != annotationId).toList();
+        if (next.isEmpty) {
+          _memoryFallback.remove(bookHash);
+        } else {
+          _memoryFallback[bookHash] = _sortedCopy(next);
+        }
+        return;
+      }
+      final list = await _readFile(root, bookHash);
+      final next = list.where((a) => a.id != annotationId).toList();
+      if (next.isEmpty) {
+        final file = _bookFile(root, bookHash);
+        if (await file.exists()) {
+          await file.delete();
+        }
+      } else {
+        await _writeFile(root, bookHash, _sortedCopy(next));
+      }
+    });
+  }
+
+  @override
+  Future<void> deleteAllForBook(String bookHash) {
+    if (!BookFileHash.isValid(bookHash)) {
+      return Future<void>.value();
+    }
+    return _serialized(() async {
+      final root = await _ensureRoot();
+      if (root == null) {
+        _memoryFallback.remove(bookHash);
+        return;
+      }
+      final file = _bookFile(root, bookHash);
+      if (await file.exists()) {
+        await file.delete();
+      }
+    });
   }
 }
 
 /// 纯内存划线/笔记存储（单元测试与 Widget 测试用）。
 class MemoryReadingAnnotationStore implements ReadingAnnotationStore {
-  final Map<int, List<ReadingAnnotation>> _items =
-      <int, List<ReadingAnnotation>>{};
+  final Map<String, List<ReadingAnnotation>> _items =
+      <String, List<ReadingAnnotation>>{};
 
   @override
-  Future<List<ReadingAnnotation>> listForBook(int bookId) async {
+  Future<List<ReadingAnnotation>> listForBook(String bookHash) async {
+    if (!BookFileHash.isValid(bookHash)) return const <ReadingAnnotation>[];
     final list = List<ReadingAnnotation>.from(
-      _items[bookId] ?? const <ReadingAnnotation>[],
+      _items[bookHash] ?? const <ReadingAnnotation>[],
     )..sort(_compareAnnotations);
     return List<ReadingAnnotation>.unmodifiable(list);
   }
 
   @override
+  Future<Map<String, List<ReadingAnnotation>>> exportAll() async {
+    final out = <String, List<ReadingAnnotation>>{};
+    for (final entry in _items.entries) {
+      if (!BookFileHash.isValid(entry.key) || entry.value.isEmpty) continue;
+      final list = List<ReadingAnnotation>.from(entry.value)
+        ..sort(_compareAnnotations);
+      out[entry.key] = List<ReadingAnnotation>.unmodifiable(list);
+    }
+    return Map<String, List<ReadingAnnotation>>.unmodifiable(out);
+  }
+
+  @override
   Future<ReadingAnnotation> upsert(ReadingAnnotation annotation) async {
+    if (!BookFileHash.isValid(annotation.bookHash)) {
+      throw ArgumentError.value(
+        annotation.bookHash,
+        'bookHash',
+        'book_hash 必须是 64 位小写十六进制 SHA-256',
+      );
+    }
     final list = List<ReadingAnnotation>.from(
-      _items[annotation.bookId] ?? const <ReadingAnnotation>[],
+      _items[annotation.bookHash] ?? const <ReadingAnnotation>[],
     );
     list.removeWhere((a) => a.id == annotation.id);
     list.add(annotation);
     list.sort(_compareAnnotations);
-    _items[annotation.bookId] = list;
+    _items[annotation.bookHash] = list;
     return annotation;
   }
 
   @override
-  Future<void> delete(int bookId, String annotationId) async {
-    final list = _items[bookId];
+  Future<void> delete(String bookHash, String annotationId) async {
+    if (!BookFileHash.isValid(bookHash)) return;
+    final list = _items[bookHash];
     if (list == null) return;
     list.removeWhere((a) => a.id == annotationId);
     if (list.isEmpty) {
-      _items.remove(bookId);
+      _items.remove(bookHash);
     }
   }
 
   @override
-  Future<void> deleteAllForBook(int bookId) async {
-    _items.remove(bookId);
+  Future<void> deleteAllForBook(String bookHash) async {
+    if (!BookFileHash.isValid(bookHash)) return;
+    _items.remove(bookHash);
   }
 }
 
 /// 单本书的划线与笔记状态控制器。
 class BookAnnotationsController extends StateNotifier<List<ReadingAnnotation>> {
-  BookAnnotationsController(this._store, this.bookId)
+  BookAnnotationsController(this._store, this.bookHash)
     : super(const <ReadingAnnotation>[]) {
-    unawaited(load());
+    _ready = load();
   }
 
   final ReadingAnnotationStore _store;
-  final int bookId;
+  final String bookHash;
+  late final Future<void> _ready;
+  int _idSeq = 0;
 
   Future<void> load() async {
-    final list = await _store.listForBook(bookId);
+    if (!BookFileHash.isValid(bookHash)) return;
+    final list = await _store.listForBook(bookHash);
     if (!mounted) return;
     state = list;
   }
@@ -416,6 +534,10 @@ class BookAnnotationsController extends StateNotifier<List<ReadingAnnotation>> {
     int? alignedOrigStart,
     int? alignedOrigEnd,
   }) async {
+    await _ready;
+    if (!BookFileHash.isValid(bookHash)) {
+      throw StateError('书籍哈希无效，无法保存划线');
+    }
     final start = math.min(startOffset, endOffset);
     final end = math.max(startOffset, endOffset);
     final hasValidAligned =
@@ -424,8 +546,8 @@ class BookAnnotationsController extends StateNotifier<List<ReadingAnnotation>> {
         alignedOrigEnd > alignedOrigStart;
     final now = DateTime.now().toUtc();
     final ann = ReadingAnnotation(
-      id: '${now.microsecondsSinceEpoch}_${state.length}',
-      bookId: bookId,
+      id: '${now.microsecondsSinceEpoch}_${_idSeq++}',
+      bookHash: bookHash,
       chapterIndex: chapterIndex,
       startOffset: start,
       endOffset: end,
@@ -442,7 +564,7 @@ class BookAnnotationsController extends StateNotifier<List<ReadingAnnotation>> {
       updatedAt: now,
     );
     await _store.upsert(ann);
-    final refreshed = await _store.listForBook(bookId);
+    final refreshed = await _store.listForBook(bookHash);
     if (mounted) {
       state = refreshed;
     }
@@ -455,6 +577,7 @@ class BookAnnotationsController extends StateNotifier<List<ReadingAnnotation>> {
     required int alignedOrigStart,
     required int alignedOrigEnd,
   }) async {
+    await _ready;
     if (alignedOrigEnd <= alignedOrigStart) return;
     ReadingAnnotation? current;
     for (final item in state) {
@@ -473,19 +596,20 @@ class BookAnnotationsController extends StateNotifier<List<ReadingAnnotation>> {
       alignedOrigEnd: alignedOrigEnd,
     );
     await _store.upsert(next);
-    final refreshed = await _store.listForBook(bookId);
+    final refreshed = await _store.listForBook(bookHash);
     if (mounted) {
       state = refreshed;
     }
   }
 
   Future<ReadingAnnotation> update(ReadingAnnotation updated) async {
+    await _ready;
     final next = updated.copyWith(
       note: updated.note.trim(),
       updatedAt: DateTime.now().toUtc(),
     );
     await _store.upsert(next);
-    final refreshed = await _store.listForBook(bookId);
+    final refreshed = await _store.listForBook(bookHash);
     if (mounted) {
       state = refreshed;
     }
@@ -493,30 +617,36 @@ class BookAnnotationsController extends StateNotifier<List<ReadingAnnotation>> {
   }
 
   Future<void> remove(String annotationId) async {
-    await _store.delete(bookId, annotationId);
+    await _ready;
+    await _store.delete(bookHash, annotationId);
+    final refreshed = await _store.listForBook(bookHash);
     if (!mounted) return;
-    state = state.where((a) => a.id != annotationId).toList(growable: false);
+    state = refreshed;
   }
 }
 
 final Provider<ReadingAnnotationStore> readingAnnotationStoreProvider =
-    Provider<ReadingAnnotationStore>((ref) => PersistentReadingAnnotationStore());
+    Provider<ReadingAnnotationStore>(
+      (ref) => PersistentReadingAnnotationStore(),
+    );
 
+/// 单本书划线与笔记的 Provider family（按书籍源文件 SHA-256 索引）。
 final StateNotifierProviderFamily<
   BookAnnotationsController,
   List<ReadingAnnotation>,
-  int
+  String
 >
-bookAnnotationsProvider = StateNotifierProvider.family<
-  BookAnnotationsController,
-  List<ReadingAnnotation>,
-  int
->((ref, bookId) {
-  return BookAnnotationsController(
-    ref.watch(readingAnnotationStoreProvider),
-    bookId,
-  );
-});
+bookAnnotationsProvider =
+    StateNotifierProvider.family<
+      BookAnnotationsController,
+      List<ReadingAnnotation>,
+      String
+    >((ref, bookHash) {
+      return BookAnnotationsController(
+        ref.watch(readingAnnotationStoreProvider),
+        bookHash,
+      );
+    });
 
 /// 单页正文切割后的互不重叠样式片段（保证拼接后与原正文完全一致，不改变排版高度）。
 @immutable

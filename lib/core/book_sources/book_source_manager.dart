@@ -89,6 +89,77 @@ class BookSourceImportResult {
   final List<String> sourceIds;
 }
 
+/// 书源配置备份包（订阅/本地规则 + 用户开关/域名/反代覆盖层 + 可选登录凭据）。
+@immutable
+class BookSourceBackupData {
+  const BookSourceBackupData({
+    this.registry = const BookSourceRegistryData(),
+    this.userState = const BookSourceUserState(),
+    this.credentials = const <String, BookSourceCredentials>{},
+  });
+
+  factory BookSourceBackupData.fromJson(Map<String, dynamic> json) {
+    final rawReg = json['registry'];
+    final rawUser = json['user_state'];
+    final rawCreds = json['credentials'];
+    final creds = <String, BookSourceCredentials>{};
+    if (rawCreds is Map) {
+      for (final entry in rawCreds.entries) {
+        final key = entry.key.toString().trim();
+        if (key.isEmpty || entry.value is! Map) continue;
+        final parsed = BookSourceCredentials.fromJson(
+          (entry.value as Map).cast<String, dynamic>(),
+        );
+        if (parsed.sourceId.isNotEmpty) {
+          creds[parsed.sourceId] = parsed;
+        }
+      }
+    }
+    return BookSourceBackupData(
+      registry: rawReg is Map
+          ? BookSourceRegistryData.fromJson(rawReg.cast<String, dynamic>())
+          : const BookSourceRegistryData(),
+      userState: rawUser is Map
+          ? BookSourceUserState.fromJson(rawUser.cast<String, dynamic>())
+          : const BookSourceUserState(),
+      credentials: Map<String, BookSourceCredentials>.unmodifiable(creds),
+    );
+  }
+
+  final BookSourceRegistryData registry;
+  final BookSourceUserState userState;
+  final Map<String, BookSourceCredentials> credentials;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'registry': registry.toJson(),
+    'user_state': userState.toJson(),
+    if (credentials.isNotEmpty)
+      'credentials': <String, dynamic>{
+        for (final entry in credentials.entries)
+          entry.key: entry.value.toJson(),
+      },
+  };
+}
+
+/// 书源配置安全合并导入结果摘要。
+@immutable
+class BookSourceMergeSummary {
+  const BookSourceMergeSummary({
+    required this.subscriptionsMerged,
+    required this.localSourcesMerged,
+    required this.overlaysMerged,
+    required this.credentialsImported,
+  });
+
+  final int subscriptionsMerged;
+  final int localSourcesMerged;
+  final int overlaysMerged;
+  final int credentialsImported;
+
+  int get totalMerged =>
+      subscriptionsMerged + localSourcesMerged + overlaysMerged;
+}
+
 /// Startup preloader so [BookSourceManager] renders populated sources on frame 1.
 abstract final class BookSourceBootstrap {
   static BookSourceBundle? _bundled;
@@ -1154,6 +1225,121 @@ class BookSourceManager extends StateNotifier<BookSourcesState> {
     } on BookSourceException catch (e) {
       throw _toApiException(e);
     }
+  }
+
+  /// 导出当前书源注册表、用户覆盖层，以及可选的登录凭据。
+  Future<BookSourceBackupData> exportBackupData({
+    required bool includeCredentials,
+  }) async {
+    await ensureLoaded();
+    final registry = await _registryStore.read();
+    final userState = await _userStateStore.read();
+    final creds = includeCredentials
+        ? await _credentialStore.readAll()
+        : const <String, BookSourceCredentials>{};
+    return BookSourceBackupData(
+      registry: registry,
+      userState: userState,
+      credentials: creds,
+    );
+  }
+
+  /// 安全合并导入书源备份（按 URL 合并订阅、按 ID 合并本地书源与用户覆盖层）。
+  Future<BookSourceMergeSummary> mergeBackupData(
+    BookSourceBackupData backup, {
+    required bool importCredentials,
+  }) async {
+    await ensureLoaded();
+    final currentRegistry = await _registryStore.read();
+    final currentUserState = await _userStateStore.read();
+    final currentCreds = await _credentialStore.readAll();
+
+    // 1. 合并订阅（按标准化 URL 去重）
+    final nextSubs = List<BookSourceSubscription>.of(
+      currentRegistry.subscriptions,
+    );
+    var subsMerged = 0;
+    for (final sub in backup.registry.subscriptions) {
+      final normUrl = sub.url.trim();
+      if (normUrl.isEmpty) continue;
+      final idx = nextSubs.indexWhere((s) => s.url.trim() == normUrl);
+      if (idx >= 0) {
+        nextSubs[idx] = sub;
+      } else {
+        nextSubs.add(sub);
+      }
+      subsMerged++;
+    }
+
+    // 2. 合并本地自定义书源（按 sourceId 去重）
+    final nextLocals = List<BookSourceDefinition>.of(
+      currentRegistry.localSources,
+    );
+    var localsMerged = 0;
+    for (final src in backup.registry.localSources) {
+      if (src.id.trim().isEmpty) continue;
+      final idx = nextLocals.indexWhere((s) => s.id == src.id);
+      if (idx >= 0) {
+        nextLocals[idx] = src;
+      } else {
+        nextLocals.add(src);
+      }
+      localsMerged++;
+    }
+
+    final mergedRegistry = currentRegistry.copyWith(
+      subscriptions: List<BookSourceSubscription>.unmodifiable(nextSubs),
+      localSources: List<BookSourceDefinition>.unmodifiable(nextLocals),
+    );
+    await _registryStore.write(mergedRegistry);
+
+    // 3. 合并用户覆盖层（启用开关、首选域名、自定义域名、反代前缀）
+    final nextOverlays = Map<String, BookSourceUserOverlay>.of(
+      currentUserState.overlays,
+    );
+    var overlaysMerged = 0;
+    for (final entry in backup.userState.overlays.entries) {
+      final key = entry.key.trim();
+      if (key.isEmpty) continue;
+      nextOverlays[key] = entry.value;
+      overlaysMerged++;
+    }
+    final nextActiveId = currentUserState.activeSourceId.trim().isNotEmpty
+        ? currentUserState.activeSourceId
+        : backup.userState.activeSourceId.trim();
+    await _userStateStore.write(
+      currentUserState.copyWith(
+        activeSourceId: nextActiveId,
+        overlays: Map<String, BookSourceUserOverlay>.unmodifiable(nextOverlays),
+      ),
+    );
+
+    // 4. 可选导入登录凭据（本地无凭据或备份凭据更新时写入）
+    var credentialsImported = 0;
+    if (importCredentials) {
+      for (final entry in backup.credentials.entries) {
+        final cred = entry.value;
+        if (cred.sourceId.trim().isEmpty || !cred.hasValues) continue;
+        final existing = currentCreds[cred.sourceId];
+        final incomingTime =
+            cred.savedAt ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+        final existingTime =
+            existing?.savedAt ??
+            DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+        if (existing == null || incomingTime.isAfter(existingTime)) {
+          await _credentialStore.write(cred);
+          credentialsImported++;
+        }
+      }
+    }
+
+    await _reloadAll(performMigration: false);
+    return BookSourceMergeSummary(
+      subscriptionsMerged: subsMerged,
+      localSourcesMerged: localsMerged,
+      overlaysMerged: overlaysMerged,
+      credentialsImported: credentialsImported,
+    );
   }
 
   Future<DownloadedBookFile> downloadBook({

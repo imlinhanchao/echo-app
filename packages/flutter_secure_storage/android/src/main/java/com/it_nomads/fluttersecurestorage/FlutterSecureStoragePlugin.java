@@ -173,7 +173,7 @@ public class FlutterSecureStoragePlugin implements MethodCallHandler, FlutterPlu
                     return;
                 }
 
-                secureStorage = getOrCreateStorage(config);
+                final FlutterSecureStorage secureStorage = getOrCreateStorage(config);
 
                 secureStorage.initialize(config, new SecurePreferencesCallback<>() {
                 @Override

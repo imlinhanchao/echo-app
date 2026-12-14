@@ -7,9 +7,11 @@ import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/ai/ai_models.dart';
 import '../../core/api/models.dart';
 import '../../core/audio/chunked_player_controller.dart';
 import '../../core/audio/live_tts_player_controller.dart';
+import '../../core/books/book_file_hash.dart';
 import '../../core/notes/reading_annotation_store.dart';
 import '../../core/reader/reading_store.dart';
 import '../../core/reader/screen_keep_alive.dart';
@@ -29,6 +31,7 @@ import '../../design/echo_glass.dart';
 import '../../design/echo_metrics.dart';
 import '../../design/echo_surfaces.dart';
 import '../../design/echo_tokens.dart';
+import '../ai/ai_assistant_sheet.dart';
 import '../auth/auth_controller.dart';
 import '../library/library_controller.dart';
 import '../player/playback_speed_sheet.dart';
@@ -184,6 +187,31 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
   final Set<String> _alignmentInFlightIds = <String>{};
   final Set<String> _alignmentSessionDoneIds = <String>{};
 
+  String? _resolveBookHashSync([LibraryState? lib]) {
+    if (BookFileHash.isValid(widget.book.fileHash)) {
+      return widget.book.fileHash;
+    }
+    final books = lib?.books ?? ref.read(libraryControllerProvider).books;
+    for (final b in books) {
+      if (b.id == widget.book.id && BookFileHash.isValid(b.fileHash)) {
+        return b.fileHash;
+      }
+    }
+    return null;
+  }
+
+  BookAnnotationsController? _annotationsController() {
+    final hash = _resolveBookHashSync();
+    if (hash == null) return null;
+    return ref.read(bookAnnotationsProvider(hash).notifier);
+  }
+
+  List<ReadingAnnotation> _currentAnnotations() {
+    final hash = _resolveBookHashSync();
+    if (hash == null) return const <ReadingAnnotation>[];
+    return ref.read(bookAnnotationsProvider(hash));
+  }
+
   @override
   void initState() {
     super.initState();
@@ -194,8 +222,9 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
       value: 0.0,
     );
     _screenKeepAlive = ref.read(screenKeepAliveServiceProvider);
-    final keepScreenOn =
-        ref.read(standaloneConfigProvider).keepScreenOnWhileReading;
+    final keepScreenOn = ref
+        .read(standaloneConfigProvider)
+        .keepScreenOnWhileReading;
     if (keepScreenOn) {
       unawaited(_screenKeepAlive.setEnabled(true));
     }
@@ -207,7 +236,10 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
         liveState.chapters.isNotEmpty) {
       _chapters = liveState.chapters;
       final arrayIdx = widget.initialChapterIndex != null
-          ? _findChapterArrayIdx(liveState.chapters, widget.initialChapterIndex!)
+          ? _findChapterArrayIdx(
+              liveState.chapters,
+              widget.initialChapterIndex!,
+            )
           : liveState.chapterIndex.clamp(0, liveState.chapters.length - 1);
       _chapterIndex = liveState.chapters[arrayIdx].index;
       _charOffset =
@@ -426,7 +458,9 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
     _layoutSize = size;
     final gen = ++_paginationGen;
     try {
-      final style = DefaultTextStyle.of(context).style.merge(_textStyle(tokens));
+      final style = DefaultTextStyle.of(
+        context,
+      ).style.merge(_textStyle(tokens));
       final textScaler = MediaQuery.textScalerOf(context);
       final locale = Localizations.maybeLocaleOf(context);
       final textScaleFactor = textScaler.scale(10.0) / 10.0;
@@ -441,7 +475,8 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
           (_currentPage >= 0 && _currentPage < _pages.length)
               ? _pages[_currentPage].startChar
               : _charOffset;
-      final shouldKeepAnchor = keepPageAnchor &&
+      final shouldKeepAnchor =
+          keepPageAnchor &&
           !useLastPage &&
           !_switchingChapter &&
           _pages.isNotEmpty &&
@@ -598,11 +633,13 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
         });
       }
 
-      if (_displayMode != BilingualDisplayMode.original && chapterSegs != null) {
+      if (_displayMode != BilingualDisplayMode.original &&
+          chapterSegs != null) {
         final schedState = ref.read(translationSchedulerProvider);
         final targetBlocks =
             pages[targetPage].blocks ?? const <BilingualPageBlock>[];
-        final shouldEnqueue = triggerEnqueue ||
+        final shouldEnqueue =
+            triggerEnqueue ||
             (schedState.lastError == null &&
                 targetBlocks.any(
                   (b) =>
@@ -624,9 +661,7 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
         }
       }
       if (_displayMode == BilingualDisplayMode.bilingual && mounted) {
-        _schedulePhraseAlignmentForCurrentPage(
-          ref.read(bookAnnotationsProvider(widget.book.id)),
-        );
+        _schedulePhraseAlignmentForCurrentPage(_currentAnnotations());
       }
     } finally {
       if (mounted && gen == _paginationGen && _switchingChapter) {
@@ -665,7 +700,9 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
         }
         final tokens = Theme.of(context).extension<EchoTokens>();
         if (tokens == null) return;
-        final style = DefaultTextStyle.of(context).style.merge(_textStyle(tokens));
+        final style = DefaultTextStyle.of(
+          context,
+        ).style.merge(_textStyle(tokens));
         final textScaler = MediaQuery.textScalerOf(context);
         final locale = Localizations.maybeLocaleOf(context);
         final textScaleFactor = textScaler.scale(10.0) / 10.0;
@@ -898,7 +935,9 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
       _showForeignBanner = false;
       _dismissedForeignPrompt = true;
     });
-    await ref.read(translationCacheStoreProvider).writeBookPrefs(
+    await ref
+        .read(translationCacheStoreProvider)
+        .writeBookPrefs(
       widget.book.id,
       BookTranslationPrefs(
         displayMode: _displayMode,
@@ -972,7 +1011,10 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
               child: ListView.separated(
                 key: const Key('reader_toc_list'),
                 controller: controller,
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
+                ),
                 itemCount: _chapters.length,
                 separatorBuilder: (_, _) =>
                     const Divider(height: 1, indent: 48, endIndent: 12),
@@ -995,9 +1037,7 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
                       color: selected ? tokens.primary : tokens.textSecondary,
                     ),
                     title: Text(
-                      chapter.title.isNotEmpty
-                          ? chapter.title
-                          : '第 ${i + 1} 章',
+                      chapter.title.isNotEmpty ? chapter.title : '第 ${i + 1} 章',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -1068,9 +1108,7 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
         _scheduleNextChapterPrewarm();
       }
       if (_displayMode == BilingualDisplayMode.bilingual && mounted) {
-        _schedulePhraseAlignmentForCurrentPage(
-          ref.read(bookAnnotationsProvider(widget.book.id)),
-        );
+        _schedulePhraseAlignmentForCurrentPage(_currentAnnotations());
       }
     }
   }
@@ -1114,10 +1152,12 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
       if (wasDragging && !_switchingChapter && _chapters.length > 1) {
         final arrayIdx = _currentChapterArrayIdx();
         // 尾页向左快划或拖过阈值跳下一章；首页向右快划或拖过阈值跳上一章末页
-        final forwardFlick = startedAtEnd &&
+        final forwardFlick =
+            startedAtEnd &&
             ((overscroll >= 6.0 && primaryVelocity <= -240.0) ||
                 (overscroll >= 0.0 && primaryVelocity <= -450.0));
-        final backwardFlick = startedAtStart &&
+        final backwardFlick =
+            startedAtStart &&
             ((overscroll <= -6.0 && primaryVelocity >= 240.0) ||
                 (overscroll <= 0.0 && primaryVelocity >= 450.0));
         if (forwardFlick && arrayIdx + 1 < _chapters.length) {
@@ -1198,7 +1238,9 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
       builder: (sheetCtx) => StatefulBuilder(
         builder: (sheetCtx, setSheetState) {
           final textTheme = Theme.of(sheetCtx).textTheme;
-          final keepScreenOn = ref.read(standaloneConfigProvider).keepScreenOnWhileReading;
+          final keepScreenOn = ref
+              .read(standaloneConfigProvider)
+              .keepScreenOnWhileReading;
           return SafeArea(
             child: SingleChildScrollView(
               child: Padding(
@@ -1280,7 +1322,10 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
                     children: [
                       ChoiceChip(
                         key: const Key('reader_theme_warmDark'),
-                        avatar: _themeSwatchAvatar(tokens.paperWarm, tokens.paperText),
+                          avatar: _themeSwatchAvatar(
+                            tokens.paperWarm,
+                            tokens.paperText,
+                          ),
                         label: const Text('暖纸深底'),
                         selected: _readerTheme == _ReaderTheme.warmDark,
                         onSelected: (_) {
@@ -1371,8 +1416,9 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
           final cfg = sheetRef.watch(standaloneConfigProvider);
           final mtState = sheetRef.watch(translationModelManagerProvider);
           final schedState = sheetRef.watch(translationSchedulerProvider);
-          final targetLang =
-              TranslationTargetLanguage.fromCode(cfg.translationTargetLang);
+          final targetLang = TranslationTargetLanguage.fromCode(
+            cfg.translationTargetLang,
+          );
           final activeEntry = mtState.activeEntry;
           final modelReady =
               mtState.activeModelPath != null &&
@@ -1621,7 +1667,8 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
                                         );
                                         return;
                                       }
-                                      final startArr = _currentChapterArrayIdx();
+                                      final startArr =
+                                          _currentChapterArrayIdx();
                                       final indices = <int>[
                                         for (
                                           var i = startArr;
@@ -1696,7 +1743,9 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
                         ),
                       ),
                       subtitle: Text(
-                        modelReady ? '端侧模型已就绪 · 点击切换或清理缓存' : '尚未下载模型（推荐 440MB 1.25-bit）',
+                        modelReady
+                            ? '端侧模型已就绪 · 点击切换或清理缓存'
+                            : '尚未下载模型（推荐 440MB 1.25-bit）',
                         style: textTheme.bodySmall?.copyWith(
                           color: tokens.textSecondary,
                         ),
@@ -1791,7 +1840,7 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
     final now = DateTime.now().toUtc();
     final probe = ReadingAnnotation(
       id: '_probe',
-      bookId: widget.book.id,
+      bookHash: _resolveBookHashSync() ?? '',
       chapterIndex: page.chapterIndex,
       startOffset: mapped.startOffset,
       endOffset: mapped.endOffset,
@@ -1845,9 +1894,9 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
         }
         return;
       }
-      await ref
-          .read(bookAnnotationsProvider(widget.book.id).notifier)
-          .setAlignedOriginalRange(
+      final controller = _annotationsController();
+      if (controller == null) return;
+      await controller.setAlignedOriginalRange(
             annotationId: ann.id,
             alignedOrigStart: result.alignedOrigStart,
             alignedOrigEnd: result.alignedOrigEnd,
@@ -1900,9 +1949,9 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
       mapped: mapped,
     );
     setState(() => _lastHighlightColor = color);
-    final created = await ref
-        .read(bookAnnotationsProvider(widget.book.id).notifier)
-        .add(
+    final controller = _annotationsController();
+    if (controller == null) return;
+    final created = await controller.add(
           chapterIndex: page.chapterIndex,
           startOffset: mapped.startOffset,
           endOffset: mapped.endOffset,
@@ -1955,13 +2004,20 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
       chapterTitle = existing.chapterTitle;
     } else {
       if (page == null || localStart == null || localEnd == null) return;
-      final mapped = resolveOriginalSelectionForPage(page, localStart, localEnd);
-      if (mapped.quote.isEmpty || mapped.startOffset >= mapped.endOffset) return;
+      final mapped = resolveOriginalSelectionForPage(
+        page,
+        localStart,
+        localEnd,
+      );
+      if (mapped.quote.isEmpty || mapped.startOffset >= mapped.endOffset) {
+        return;
+      }
       quote = mapped.quote;
       chapterTitle = page.chapterTitle;
     }
 
-    final notifier = ref.read(bookAnnotationsProvider(widget.book.id).notifier);
+    final notifier = _annotationsController();
+    if (notifier == null) return;
     await showAnnotationEditorSheet(
       context: context,
       quote: quote,
@@ -2013,6 +2069,39 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
     );
   }
 
+  void _openAiSelection({
+    required ReaderPage page,
+    required int localStart,
+    required int localEnd,
+    required String quote,
+    required AiAssistantMode mode,
+  }) {
+    final excerpt = quote.trim();
+    if (excerpt.isEmpty) return;
+    _setChromeVisible(false);
+    final chapterTitle = _chapters.isEmpty
+        ? page.chapterTitle
+        : _chapters[_findChapterArrayIdx(_chapters, page.chapterIndex)].title;
+    final pageText = page.text;
+    final contextStart = math.max(0, localStart - 320);
+    final contextEnd = math.min(pageText.length, localEnd + 320);
+    final pageContext = pageText.substring(contextStart, contextEnd);
+    final aiContext = ReaderAiContext(
+      excerpt: excerpt,
+      bookTitle: widget.book.title,
+      author: widget.book.authors.join('、'),
+      chapterTitle: chapterTitle,
+      pageContext: pageContext,
+    );
+    unawaited(
+      showAiAssistantSheet(
+        context: context,
+        mode: mode,
+        textContext: aiContext,
+      ),
+    );
+  }
+
   void _jumpToAnnotation(ReadingAnnotation ann) {
     if (_chapters.isEmpty) return;
     _setChromeVisible(false);
@@ -2035,14 +2124,15 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
   }
 
   Future<void> _showBookNotes() async {
+    final bookHash = _resolveBookHashSync();
+    final controller = _annotationsController();
+    if (bookHash == null || controller == null) return;
     await showBookAnnotationsSheet(
       context: context,
-      bookId: widget.book.id,
+      bookHash: bookHash,
       onJumpTo: _jumpToAnnotation,
       onEdit: (ann) => _openAnnotationEditor(existing: ann),
-      onDelete: (ann) => ref
-          .read(bookAnnotationsProvider(widget.book.id).notifier)
-          .remove(ann.id),
+      onDelete: (ann) => controller.remove(ann.id),
     );
   }
 
@@ -2135,7 +2225,8 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
     }
 
     // 2. 若本书已加载到分块播放器：顶栏原地切换播放/暂停；底栏可展开全屏播放器
-    if (playerState.hasBook && playerState.audiobook?.bookId == widget.book.id) {
+    if (playerState.hasBook &&
+        playerState.audiobook?.bookId == widget.book.id) {
       if (openFullPlayer) {
         await openPlayer(context);
         return;
@@ -2342,10 +2433,7 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
     );
   }
 
-  Widget _buildLiveAudioStrip(
-    _ReaderPalette palette,
-    LiveTtsState liveState,
-  ) {
+  Widget _buildLiveAudioStrip(_ReaderPalette palette, LiveTtsState liveState) {
     final liveCtrl = ref.read(liveTtsPlayerProvider.notifier);
     const navConstraints = BoxConstraints.tightFor(width: 38, height: 38);
     const playConstraints = BoxConstraints.tightFor(width: 40, height: 40);
@@ -2548,7 +2636,9 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
               ),
               onPressed: () => openPlayer(context),
               icon: Icon(
-                isPlayingThisBook ? Icons.graphic_eq : Icons.play_circle_outline,
+                isPlayingThisBook
+                    ? Icons.graphic_eq
+                    : Icons.play_circle_outline,
                 size: 17,
               ),
               label: const Text('全屏播放器'),
@@ -2569,9 +2659,7 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
     return EchoGlassSurface(
       surfaceColor: palette.chromeBg,
       opacity: palette.isDarkSurface ? 0.90 : 0.95,
-      border: Border(
-        bottom: BorderSide(color: palette.hairline, width: 0.8),
-      ),
+      border: Border(bottom: BorderSide(color: palette.hairline, width: 0.8)),
       child: SafeArea(
         bottom: false,
         child: Center(
@@ -2592,10 +2680,7 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
                         height: 48,
                       ),
                       onPressed: () => Navigator.of(context).maybePop(),
-                      icon: Icon(
-                        Icons.arrow_back_rounded,
-                        color: palette.fg,
-                      ),
+                      icon: Icon(Icons.arrow_back_rounded, color: palette.fg),
                     ),
                     const SizedBox(width: 4),
                     Expanded(
@@ -2642,7 +2727,9 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
                                     ),
                                     border: Border.all(
                                       color: isPlayingThisBook
-                                          ? palette.accent.withValues(alpha: 0.55)
+                                          ? palette.accent.withValues(
+                                              alpha: 0.55,
+                                            )
                                           : palette.hairline,
                                       width: 0.8,
                                     ),
@@ -2672,7 +2759,8 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
                                         const SizedBox(width: 6),
                                         Text(
                                           isPlayingThisBook ? '朗读中' : '听书',
-                                          style: textTheme.labelMedium?.copyWith(
+                                          style: textTheme.labelMedium
+                                              ?.copyWith(
                                             fontSize: 12.5,
                                             fontWeight: FontWeight.w600,
                                             color: isPlayingThisBook
@@ -2859,7 +2947,11 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
     final palette = _themeColors(tokens);
     final playerState = ref.watch(chunkedPlayerProvider);
     final liveState = ref.watch(liveTtsPlayerProvider);
-    final annotations = ref.watch(bookAnnotationsProvider(widget.book.id));
+    final libraryState = ref.watch(libraryControllerProvider);
+    final bookHash = _resolveBookHashSync(libraryState);
+    final annotations = bookHash == null
+        ? const <ReadingAnnotation>[]
+        : ref.watch(bookAnnotationsProvider(bookHash));
     final isThisBookLoaded =
         playerState.hasBook && playerState.audiobook?.bookId == widget.book.id;
     final isLiveThisBook =
@@ -2871,8 +2963,7 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
         ? liveState.currentCueText
         : (isThisBookLoaded ? playerState.activeCue?.text : null);
     final activeSentence =
-        (isLiveThisBook &&
-            liveState.chapterIndex == _currentChapterArrayIdx())
+        (isLiveThisBook && liveState.chapterIndex == _currentChapterArrayIdx())
         ? liveState.currentSentence
         : null;
 
@@ -2960,10 +3051,10 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
       }
     });
 
-    ref.listen<List<ReadingAnnotation>>(bookAnnotationsProvider(widget.book.id), (
-      prev,
-      next,
-    ) {
+    if (bookHash != null) {
+      ref.listen<List<ReadingAnnotation>>(
+        bookAnnotationsProvider(bookHash),
+        (prev, next) {
       if (!mounted ||
           _displayMode != BilingualDisplayMode.bilingual ||
           _pages.isEmpty) {
@@ -2974,24 +3065,26 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
           _schedulePhraseAlignmentForCurrentPage(next);
         }
       });
-    });
+        },
+      );
+    }
 
     final translationError = _displayMode != BilingualDisplayMode.original
         ? ref.watch(translationSchedulerProvider.select((s) => s.lastError))
         : null;
 
     final hasAudio =
-        ref
-            .watch(libraryControllerProvider)
-            .audiobooks
-            .any((a) => a.bookId == widget.book.id && a.isPlayable) ||
+        libraryState.audiobooks.any(
+          (a) => a.bookId == widget.book.id && a.isPlayable,
+        ) ||
         ref.watch(ttsModelManagerProvider).installedEntries.isNotEmpty;
     final page = (_currentPage >= 0 && _currentPage < _pages.length)
         ? _pages[_currentPage]
         : null;
     final currentArrayIdx = _currentChapterArrayIdx();
-    final curChapterObj =
-        _chapters.isNotEmpty ? _chapters[currentArrayIdx] : null;
+    final curChapterObj = _chapters.isNotEmpty
+        ? _chapters[currentArrayIdx]
+        : null;
     final activeCountForCurChapter =
         _displayMode != BilingualDisplayMode.original && curChapterObj != null
             ? ref.watch(
@@ -3131,8 +3224,8 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
                             if (_chromeController.value >= 1.0) {
                               return const SizedBox.shrink();
                             }
-                            final opacity =
-                                (1.0 - _chromeController.value).clamp(0.0, 1.0);
+                            final opacity = (1.0 - _chromeController.value)
+                                .clamp(0.0, 1.0);
                             return Opacity(
                               key: const Key('reader_reading_header'),
                               opacity: opacity,
@@ -3257,6 +3350,16 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
                           onTapAnnotation: (ann) {
                             unawaited(_openAnnotationEditor(existing: ann));
                           },
+                          onAiSelection:
+                              (page, localStart, localEnd, quote, mode) {
+                                _openAiSelection(
+                                  page: page,
+                                  localStart: localStart,
+                                  localEnd: localEnd,
+                                  quote: quote,
+                                  mode: mode,
+                                );
+                              },
                           onListenFromSelection: hasAudio
                               ? (page, localStart) {
                                   final idx = _findChapterArrayIdx(
@@ -3292,8 +3395,8 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
                                 _chromeController.value >= 1.0) {
                               return const SizedBox.shrink();
                             }
-                            final opacity =
-                                (1.0 - _chromeController.value).clamp(0.0, 1.0);
+                            final opacity = (1.0 - _chromeController.value)
+                                .clamp(0.0, 1.0);
                             return Opacity(
                               key: const Key('reader_reading_footer'),
                               opacity: opacity,
@@ -3381,7 +3484,8 @@ class _ReaderPageState extends ConsumerState<ReaderPageView>
                           if (_chromeController.value <= 0.0) {
                             return const SizedBox.shrink();
                           }
-                          final curve = _chromeController.status ==
+                          final curve =
+                              _chromeController.status ==
                                   AnimationStatus.reverse
                               ? Curves.easeInCubic
                               : Curves.easeOutCubic;
@@ -3788,6 +3892,7 @@ class _ReaderBody extends StatelessWidget {
     required this.onOpenNoteEditor,
     required this.onTapAnnotation,
     this.onListenFromSelection,
+    this.onAiSelection,
   });
 
   final List<ReaderPage> pages;
@@ -3820,6 +3925,14 @@ class _ReaderBody extends StatelessWidget {
   onOpenNoteEditor;
   final ValueChanged<ReadingAnnotation> onTapAnnotation;
   final void Function(ReaderPage page, int localStart)? onListenFromSelection;
+  final void Function(
+    ReaderPage page,
+    int localStart,
+    int localEnd,
+    String quote,
+    AiAssistantMode mode,
+  )?
+  onAiSelection;
 
   static const double _maxReadingWidth = 680.0;
 
@@ -3839,7 +3952,8 @@ class _ReaderBody extends StatelessWidget {
       return const <({int start, int end})>[];
     }
     final concatBuf = StringBuffer();
-    final segs = <({BilingualDisplayRun run, int concatStart, int concatEnd})>[];
+    final segs =
+        <({BilingualDisplayRun run, int concatStart, int concatEnd})>[];
     for (final r in targetRuns) {
       final cs = concatBuf.length;
       concatBuf.write(pageText.substring(r.displayStart, r.displayEnd));
@@ -4096,7 +4210,9 @@ class _ReaderBody extends StatelessWidget {
                     key: index == 0
                         ? const Key('reader_column_constraint')
                         : null,
-                    constraints: const BoxConstraints(maxWidth: _maxReadingWidth),
+                    constraints: const BoxConstraints(
+                      maxWidth: _maxReadingWidth,
+                    ),
                     child: SizedBox(
                       width: effectiveWidth,
                       height: constraints.maxHeight,
@@ -4118,6 +4234,7 @@ class _ReaderBody extends StatelessWidget {
                           onOpenNoteEditor: onOpenNoteEditor,
                           onTapAnnotation: onTapAnnotation,
                           onListenFromSelection: onListenFromSelection,
+                          onAiSelection: onAiSelection,
                         ),
                       ),
                     ),
@@ -4149,6 +4266,7 @@ class _SelectableReaderPage extends StatefulWidget {
     required this.onOpenNoteEditor,
     required this.onTapAnnotation,
     this.onListenFromSelection,
+    this.onAiSelection,
   });
 
   final int index;
@@ -4173,6 +4291,14 @@ class _SelectableReaderPage extends StatefulWidget {
   onOpenNoteEditor;
   final ValueChanged<ReadingAnnotation> onTapAnnotation;
   final void Function(ReaderPage page, int localStart)? onListenFromSelection;
+  final void Function(
+    ReaderPage page,
+    int localStart,
+    int localEnd,
+    String quote,
+    AiAssistantMode mode,
+  )?
+  onAiSelection;
 
   @override
   State<_SelectableReaderPage> createState() => _SelectableReaderPageState();
@@ -4391,6 +4517,13 @@ class _SelectableReaderPageState extends State<_SelectableReaderPage> {
     }
   }
 
+  String _selectedQuote(int start, int end) {
+    final rawText = widget.page.text.substring(start, end);
+    if (!widget.page.isBilingual) return rawText;
+    final mapped = resolveOriginalSelectionForPage(widget.page, start, end);
+    return mapped.quote.isNotEmpty ? mapped.quote : rawText;
+  }
+
   Widget _buildToolbarOverlay(BuildContext overlayContext) {
     final s = _selStart;
     final e = _selEnd;
@@ -4441,33 +4574,44 @@ class _SelectableReaderPageState extends State<_SelectableReaderPage> {
       },
       onHighlight: () {
         _clearSelection();
-        widget.onQuickHighlight(
-          widget.page,
-          s,
-          e,
-          widget.lastHighlightColor,
-        );
+        widget.onQuickHighlight(widget.page, s, e, widget.lastHighlightColor);
       },
       onNote: () {
         _clearSelection();
         widget.onOpenNoteEditor(widget.page, s, e);
       },
       onCopy: () {
-        final rawText = widget.page.text.substring(s, e);
-        final text = widget.page.isBilingual
-            ? () {
-                final mapped = resolveOriginalSelectionForPage(
+        final text = _selectedQuote(s, e);
+        _clearSelection();
+        unawaited(Clipboard.setData(ClipboardData(text: text)));
+        ScaffoldMessenger.maybeOf(
+          context,
+        )?.showSnackBar(const SnackBar(content: Text('已复制所选文字')));
+      },
+      onExplain: widget.onAiSelection == null
+          ? null
+          : () {
+              final quote = _selectedQuote(s, e);
+              _clearSelection();
+              widget.onAiSelection!(
                   widget.page,
                   s,
                   e,
+                quote,
+                AiAssistantMode.explain,
                 );
-                return mapped.quote.isNotEmpty ? mapped.quote : rawText;
-              }()
-            : rawText;
+            },
+      onAskAi: widget.onAiSelection == null
+          ? null
+          : () {
+              final quote = _selectedQuote(s, e);
         _clearSelection();
-        unawaited(Clipboard.setData(ClipboardData(text: text)));
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(content: Text('已复制所选文字')),
+              widget.onAiSelection!(
+                widget.page,
+                s,
+                e,
+                quote,
+                AiAssistantMode.ask,
         );
       },
       onListenFromHere: widget.onListenFromSelection == null
@@ -4500,8 +4644,9 @@ class _SelectableReaderPageState extends State<_SelectableReaderPage> {
     final segments = buildStyledPageSegments(
       page: widget.page,
       annotations: widget.annotations,
-      activeCueSpan:
-          widget.activeCueSpans.isNotEmpty ? widget.activeCueSpans.first : null,
+      activeCueSpan: widget.activeCueSpans.isNotEmpty
+          ? widget.activeCueSpans.first
+          : null,
     );
 
     final activeIds = <String>{
@@ -4516,7 +4661,8 @@ class _SelectableReaderPageState extends State<_SelectableReaderPage> {
 
     if (segments.length <= 1 &&
         (segments.isEmpty ||
-            (segments.first.annotation == null && !segments.first.isActiveCue))) {
+            (segments.first.annotation == null &&
+                !segments.first.isActiveCue))) {
       return Text(
         widget.page.text,
         key: Key('reader_page_text_${widget.index}'),
@@ -4566,8 +4712,9 @@ class _SelectableReaderPageState extends State<_SelectableReaderPage> {
       decoration: TextDecoration.underline,
       decorationColor: ann.color.color,
       decorationThickness: ann.hasNote ? 2.2 : 1.8,
-      decorationStyle:
-          ann.hasNote ? TextDecorationStyle.double : TextDecorationStyle.solid,
+      decorationStyle: ann.hasNote
+          ? TextDecorationStyle.double
+          : TextDecorationStyle.solid,
       backgroundColor: ann.color.color.withValues(
         alpha: ann.hasNote ? (isDark ? 0.22 : 0.24) : (isDark ? 0.12 : 0.14),
       ),
@@ -4616,9 +4763,7 @@ class _SelectableReaderPageState extends State<_SelectableReaderPage> {
       page: widget.page,
       annotations: widget.annotations,
     );
-    final activeIds = <String>{
-      for (final p in projectedAnns) p.annotation.id,
-    };
+    final activeIds = <String>{for (final p in projectedAnns) p.annotation.id};
 
     _annotationRecognizers.removeWhere((id, recognizer) {
       if (activeIds.contains(id)) return false;
@@ -4700,7 +4845,9 @@ class _SelectableReaderPageState extends State<_SelectableReaderPage> {
           );
         }
         if (isCue) {
-          spanStyle = spanStyle.copyWith(backgroundColor: widget.highlightColor);
+          spanStyle = spanStyle.copyWith(
+            backgroundColor: widget.highlightColor,
+          );
         }
         children.add(
           TextSpan(
@@ -4751,7 +4898,8 @@ class _SelectableReaderPageState extends State<_SelectableReaderPage> {
           case BilingualRunKind.origSubtitle:
             emitRange(ds, de, styles.origSubtitleStyle);
           case BilingualRunKind.untranslatedOrig:
-            final isActiveTranslating = r.isTranslating ||
+            final isActiveTranslating =
+                r.isTranslating ||
                 activeTranslatingParagraphIndices.contains(r.paragraphIndex);
             final untransStyle = isActiveTranslating
                 ? styles.untranslatedOrigStyle.copyWith(
@@ -4780,7 +4928,8 @@ class _SelectableReaderPageState extends State<_SelectableReaderPage> {
             cursor = gapEnd;
           }
         }
-        final isBlockActive = b.isTranslating ||
+        final isBlockActive =
+            b.isTranslating ||
             (!b.hasTranslation &&
                 widget.activeTranslatingHash != null &&
                 b.paragraphHash == widget.activeTranslatingHash);
@@ -4864,9 +5013,7 @@ class _SelectableReaderPageState extends State<_SelectableReaderPage> {
               child: CustomPaint(
                 painter: _SelectionHighlightPainter(
                   boxes: boxes,
-                  color: tokens.primary.withValues(
-                    alpha: isDark ? 0.28 : 0.24,
-                  ),
+                  color: tokens.primary.withValues(alpha: isDark ? 0.28 : 0.24),
                   edgeColor: tokens.primary,
                 ),
               ),

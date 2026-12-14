@@ -5,12 +5,16 @@ import 'package:dio/dio.dart';
 import 'package:echo/core/api/echo_api.dart';
 import 'package:echo/core/api/models.dart';
 import 'package:echo/core/auth/token_store.dart';
+import 'package:echo/core/books/book_file_hash.dart';
 import 'package:echo/core/notes/reading_annotation_store.dart';
 import 'package:echo/core/reader/reading_store.dart';
+import 'package:echo/core/settings/standalone_config_store.dart';
+import 'package:echo/core/tts/tts_model_manager.dart';
 import 'package:echo/design/echo_metrics.dart';
 import 'package:echo/design/echo_theme.dart';
 import 'package:echo/design/echo_tokens.dart';
 import 'package:echo/features/auth/auth_controller.dart';
+import 'package:echo/features/library/book_detail_page.dart';
 import 'package:echo/features/reader/reader_annotation_sheets.dart';
 import 'package:echo/features/reader/reader_page.dart';
 import 'package:flutter/material.dart';
@@ -19,6 +23,24 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'tokens_fixtures.dart';
+
+List<Map<String, dynamic>> _stubChapters() => <Map<String, dynamic>>[
+  for (var i = 0; i < 3; i++)
+    <String, dynamic>{
+      'index': i,
+      'title': '第 ${i + 1} 章',
+      'chars': 300,
+      'preview': '第${i + 1}章预览',
+      'text': List<String>.generate(
+        6,
+        (p) => '第${i + 1}章第${p + 1}段：乱哄哄的教室里惟有一个认真诵读课文的女生，故事由此展开。',
+      ).join('\n\n'),
+    },
+];
+
+final String _stubBookHash = BookFileHash.ofBytes(
+  utf8.encode('stub-book-77'),
+);
 
 class _AnnotationReaderStubAdapter implements HttpClientAdapter {
   @override
@@ -31,19 +53,7 @@ class _AnnotationReaderStubAdapter implements HttpClientAdapter {
     switch (options.uri.path) {
       case '/api/library/77/chapters':
         body = <String, dynamic>{
-          'chapters': <Map<String, dynamic>>[
-            for (var i = 0; i < 3; i++)
-              <String, dynamic>{
-                'index': i,
-                'title': '第 ${i + 1} 章',
-                'chars': 300,
-                'preview': '第${i + 1}章预览',
-                'text': List<String>.generate(
-                  6,
-                  (p) => '第${i + 1}章第${p + 1}段：乱哄哄的教室里惟有一个认真诵读课文的女生，故事由此展开。',
-                ).join('\n\n'),
-              },
-          ],
+          'chapters': _stubChapters(),
         };
       case '/api/audiobooks':
         body = <String, dynamic>{'audiobooks': <dynamic>[]};
@@ -82,7 +92,12 @@ bool _containsUnderlineSpan(InlineSpan span) {
 
 void main() {
   final darkTokens = EchoTokens.fromColors(darkColors, Brightness.dark);
-  const book = LibraryBook(id: 77, title: '一地鸡毛', format: 'epub');
+  final book = LibraryBook(
+    id: 77,
+    title: '一地鸡毛',
+    format: 'epub',
+    fileHash: _stubBookHash,
+  );
 
   Future<EchoApi> makeApi() async {
     final tokenStore = MemoryTokenStore();
@@ -105,7 +120,7 @@ void main() {
       ],
       child: MaterialApp(
         theme: buildEchoTheme(Brightness.dark, darkTokens),
-        home: const ReaderPageView(book: book),
+        home: ReaderPageView(book: book),
       ),
     );
   }
@@ -147,7 +162,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('reader_selection_toolbar')), findsNothing);
-      final saved = await annotationStore.listForBook(book.id);
+      final saved = await annotationStore.listForBook(_stubBookHash);
       expect(saved.length, 1);
       expect(saved.first.chapterIndex, 0);
       expect(saved.first.quote, isNotEmpty);
@@ -168,7 +183,7 @@ void main() {
       await annotationStore.upsert(
         ReadingAnnotation(
           id: 'pure_hl',
-          bookId: book.id,
+          bookHash: _stubBookHash,
           chapterIndex: 0,
           startOffset: 0,
           endOffset: 7,
@@ -206,7 +221,7 @@ void main() {
       await tester.tap(find.byKey(const Key('annotation_save_button')));
       await tester.pumpAndSettle();
 
-      final afterSave = await annotationStore.listForBook(book.id);
+      final afterSave = await annotationStore.listForBook(_stubBookHash);
       expect(afterSave.length, 2);
       final noteItem = afterSave.firstWhere((a) => a.hasNote);
       expect(noteItem.note, '精彩细节');
@@ -244,7 +259,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(Key('annotation_item_${noteItem.id}')), findsNothing);
-      expect((await annotationStore.listForBook(book.id)).length, 1);
+      expect((await annotationStore.listForBook(_stubBookHash)).length, 1);
     });
 
     testWidgets('jumping to chapter annotation and keeping TextPainter layout height bounds', (
@@ -262,7 +277,7 @@ void main() {
       await annotationStore.upsert(
         ReadingAnnotation(
           id: 'ann_ch0',
-          bookId: book.id,
+          bookHash: _stubBookHash,
           chapterIndex: 0,
           startOffset: 0,
           endOffset: 10,
@@ -277,7 +292,7 @@ void main() {
       await annotationStore.upsert(
         ReadingAnnotation(
           id: 'ann_ch2',
-          bookId: book.id,
+          bookHash: _stubBookHash,
           chapterIndex: 2,
           startOffset: 0,
           endOffset: 10,
@@ -326,6 +341,58 @@ void main() {
 
       expect(find.textContaining('第3章第1段'), findsOneWidget);
     });
+
+    testWidgets(
+      'BookDetailPage displays detail_annotations_card immediately when annotations exist for book fileHash',
+      (WidgetTester tester) async {
+        final api = await makeApi();
+        final annotationStore = MemoryReadingAnnotationStore();
+        final now = DateTime.utc(2026, 11, 24, 12, 0);
+        await annotationStore.upsert(
+          ReadingAnnotation(
+            id: 'detail_hl_1',
+            bookHash: _stubBookHash,
+            chapterIndex: 0,
+            startOffset: 0,
+            endOffset: 7,
+            quote: '第1章第1段',
+            note: '迁移过来的笔记',
+            chapterTitle: '第 1 章',
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+
+        final cfgStorage = MemoryStandaloneConfigStorage(
+          const StandaloneConfig(onboardingCompleted: true),
+        );
+        final cfgCtrl = StandaloneConfigController(
+          cfgStorage,
+          const StandaloneConfig(onboardingCompleted: true),
+        );
+        final ttsMgr = TtsModelManager(cfgCtrl);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: <Override>[
+              echoApiProvider.overrideWithValue(api),
+              standaloneConfigStorageProvider.overrideWithValue(cfgStorage),
+              standaloneConfigProvider.overrideWith((_) => cfgCtrl),
+              ttsModelManagerProvider.overrideWith((_) => ttsMgr),
+              readingStoreProvider.overrideWithValue(MemoryReadingStore()),
+              readingAnnotationStoreProvider.overrideWithValue(annotationStore),
+            ],
+            child: MaterialApp(
+              theme: buildEchoTheme(Brightness.dark, darkTokens),
+              home: BookDetailPage(book: book),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('detail_annotations_card')), findsOneWidget);
+      },
+    );
 
     testWidgets(
       'selection toolbar never overlaps selected text or handles with status bar padding',

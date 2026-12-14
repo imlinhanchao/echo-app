@@ -190,17 +190,12 @@ Offset computeSelectionToolbarOffset({
   } else if (belowY >= safeTop &&
       belowY + childSize.height <= contentMaxBottom) {
     y = belowY;
-  } else if (aboveY >= safeTop &&
-      aboveY + childSize.height <= safeMaxBottom) {
+  } else if (aboveY >= safeTop && aboveY + childSize.height <= safeMaxBottom) {
     y = aboveY;
-  } else if (belowY >= safeTop &&
-      belowY + childSize.height <= safeMaxBottom) {
+  } else if (belowY >= safeTop && belowY + childSize.height <= safeMaxBottom) {
     y = belowY;
   } else {
-    final maxY = math.max(
-      safeTop,
-      safeMaxBottom - childSize.height,
-    );
+    final maxY = math.max(safeTop, safeMaxBottom - childSize.height);
     y = safeTop.clamp(safeTop, maxY);
   }
   return Offset(x.toDouble(), y.toDouble());
@@ -254,7 +249,8 @@ class _SelectionToolbarLayoutDelegate extends SingleChildLayoutDelegate {
   }
 }
 
-/// 极简书房选词浮动操作栏：提供 5 色快速划线、写笔记、复制与从此朗读。
+/// 极简书房选词浮动操作栏：提供 5 色快速划线、写笔记、复制、从此朗读，
+/// 以及「释义 / 问 AI」两个阅读助手动作。
 class EchoSelectionToolbar extends StatelessWidget {
   const EchoSelectionToolbar({
     super.key,
@@ -269,6 +265,8 @@ class EchoSelectionToolbar extends StatelessWidget {
     required this.onNote,
     required this.onCopy,
     this.onListenFromHere,
+    this.onExplain,
+    this.onAskAi,
   });
 
   final Rect selectionRect;
@@ -282,6 +280,8 @@ class EchoSelectionToolbar extends StatelessWidget {
   final VoidCallback onNote;
   final VoidCallback onCopy;
   final VoidCallback? onListenFromHere;
+  final VoidCallback? onExplain;
+  final VoidCallback? onAskAi;
 
   @override
   Widget build(BuildContext context) {
@@ -329,13 +329,32 @@ class EchoSelectionToolbar extends StatelessWidget {
               ),
               const SizedBox(height: 6),
               SizedBox(
-                width: onListenFromHere != null ? 248 : 190,
+                width: 300,
                 child: Divider(height: 1, thickness: 0.6, color: hairline),
               ),
               const SizedBox(height: 4),
-              Row(
-                mainAxisSize: MainAxisSize.min,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 340),
+                child: Wrap(
+                  alignment: WrapAlignment.center,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
+                    if (onExplain != null)
+                      _ToolbarActionButton(
+                        buttonKey: const Key('selection_action_explain'),
+                        icon: Icons.menu_book_outlined,
+                        label: '释义',
+                        color: tokens.primary,
+                        onTap: onExplain!,
+                      ),
+                    if (onAskAi != null)
+                      _ToolbarActionButton(
+                        buttonKey: const Key('selection_action_ask_ai'),
+                        icon: Icons.auto_awesome_outlined,
+                        label: '问 AI',
+                        color: tokens.primary,
+                        onTap: onAskAi!,
+                      ),
                   _ToolbarActionButton(
                     buttonKey: const Key('selection_action_highlight'),
                     icon: Icons.border_color_outlined,
@@ -367,6 +386,7 @@ class EchoSelectionToolbar extends StatelessWidget {
                     ),
                 ],
               ),
+              ),
             ],
           ),
         ),
@@ -382,7 +402,8 @@ Future<void> showAnnotationEditorSheet({
   ReadingAnnotation? existing,
   ReadingHighlightColor initialColor = ReadingHighlightColor.gold,
   String chapterTitle = '',
-  required Future<void> Function(ReadingHighlightColor color, String note) onSave,
+  required Future<void> Function(ReadingHighlightColor color, String note)
+  onSave,
   Future<void> Function()? onDelete,
 }) async {
   await showModalBottomSheet<void>(
@@ -502,9 +523,7 @@ class _AnnotationEditorSheetState extends State<_AnnotationEditorSheet> {
               decoration: BoxDecoration(
                 color: _color.color.withValues(alpha: 0.10),
                 borderRadius: BorderRadius.circular(10),
-                border: Border(
-                  left: BorderSide(color: _color.color, width: 3),
-                ),
+                border: Border(left: BorderSide(color: _color.color, width: 3)),
               ),
               child: Text(
                 widget.quote,
@@ -566,9 +585,7 @@ class _AnnotationEditorSheetState extends State<_AnnotationEditorSheet> {
                 if (widget.existing != null && widget.onDelete != null)
                   TextButton.icon(
                     key: const Key('annotation_delete_button'),
-                    style: TextButton.styleFrom(
-                      foregroundColor: tokens.error,
-                    ),
+                    style: TextButton.styleFrom(foregroundColor: tokens.error),
                     onPressed: _saving ? null : _remove,
                     icon: const Icon(Icons.delete_outline, size: 18),
                     label: const Text('删除划线'),
@@ -576,10 +593,12 @@ class _AnnotationEditorSheetState extends State<_AnnotationEditorSheet> {
                 IconButton(
                   tooltip: '复制摘录',
                   onPressed: () {
-                    unawaited(Clipboard.setData(ClipboardData(text: widget.quote)));
-                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                      const SnackBar(content: Text('已复制摘录')),
+                    unawaited(
+                      Clipboard.setData(ClipboardData(text: widget.quote)),
                     );
+                    ScaffoldMessenger.maybeOf(
+                      context,
+                    )?.showSnackBar(const SnackBar(content: Text('已复制摘录')));
                   },
                   icon: Icon(
                     Icons.content_copy_rounded,
@@ -605,7 +624,7 @@ class _AnnotationEditorSheetState extends State<_AnnotationEditorSheet> {
 /// 弹出单本书全部「划线与笔记」列表抽屉（支持筛选、编辑、删除与定位跳转）。
 Future<void> showBookAnnotationsSheet({
   required BuildContext context,
-  required int bookId,
+  required String bookHash,
   required ValueChanged<ReadingAnnotation> onJumpTo,
   Future<void> Function(ReadingAnnotation annotation)? onEdit,
   Future<void> Function(ReadingAnnotation annotation)? onDelete,
@@ -619,7 +638,7 @@ Future<void> showBookAnnotationsSheet({
       initialChildSize: 0.7,
       maxChildSize: 0.92,
       builder: (sheetCtx, scrollController) => _BookAnnotationsSheetBody(
-        bookId: bookId,
+        bookHash: bookHash,
         scrollController: scrollController,
         onJumpTo: (ann) {
           Navigator.of(sheetCtx).pop();
@@ -634,14 +653,14 @@ Future<void> showBookAnnotationsSheet({
 
 class _BookAnnotationsSheetBody extends ConsumerStatefulWidget {
   const _BookAnnotationsSheetBody({
-    required this.bookId,
+    required this.bookHash,
     required this.scrollController,
     required this.onJumpTo,
     this.onEdit,
     this.onDelete,
   });
 
-  final int bookId;
+  final String bookHash;
   final ScrollController scrollController;
   final ValueChanged<ReadingAnnotation> onJumpTo;
   final Future<void> Function(ReadingAnnotation annotation)? onEdit;
@@ -660,7 +679,7 @@ class _BookAnnotationsSheetBodyState
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<EchoTokens>()!;
     final textTheme = Theme.of(context).textTheme;
-    final allAnnotations = ref.watch(bookAnnotationsProvider(widget.bookId));
+    final allAnnotations = ref.watch(bookAnnotationsProvider(widget.bookHash));
     final filtered = switch (_filter) {
       _AnnotationFilter.all => allAnnotations,
       _AnnotationFilter.notesOnly =>
@@ -700,8 +719,7 @@ class _BookAnnotationsSheetBodyState
               const SizedBox(width: 8),
               _FilterChipPill(
                 chipKey: const Key('notes_filter_highlights'),
-                label:
-                    '划线 (${allAnnotations.where((a) => !a.hasNote).length})',
+                label: '划线 (${allAnnotations.where((a) => !a.hasNote).length})',
                 selected: _filter == _AnnotationFilter.highlightsOnly,
                 onTap: () =>
                     setState(() => _filter = _AnnotationFilter.highlightsOnly),
@@ -852,7 +870,7 @@ class _BookAnnotationsSheetBodyState
                                             await ref
                                                 .read(
                                                   bookAnnotationsProvider(
-                                                    widget.bookId,
+                                                    widget.bookHash,
                                                   ).notifier,
                                                 )
                                                 .update(
@@ -865,7 +883,7 @@ class _BookAnnotationsSheetBodyState
                                           onDelete: () => ref
                                               .read(
                                                 bookAnnotationsProvider(
-                                                  widget.bookId,
+                                                  widget.bookHash,
                                                 ).notifier,
                                               )
                                               .remove(ann.id),
@@ -889,7 +907,7 @@ class _BookAnnotationsSheetBodyState
                                         await ref
                                             .read(
                                               bookAnnotationsProvider(
-                                                widget.bookId,
+                                                widget.bookHash,
                                               ).notifier,
                                             )
                                             .remove(ann.id);

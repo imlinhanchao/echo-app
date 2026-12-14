@@ -51,6 +51,7 @@ class _JustAudioPlayerAdapter implements EchoPlayerAdapter {
     handleInterruptions: false,
     handleAudioSessionActivation: false,
   );
+  // ignore: deprecated_member_use
   ConcatenatingAudioSource? _playlist;
 
   @override
@@ -96,6 +97,7 @@ class _JustAudioPlayerAdapter implements EchoPlayerAdapter {
     Duration? initialPosition,
     int? initialIndex,
   }) {
+    // ignore: deprecated_member_use
     _playlist = source is ConcatenatingAudioSource ? source : null;
     return _player.setAudioSource(
       source,
@@ -258,6 +260,7 @@ class EchoAudioHandler extends BaseAudioHandler {
         ),
       );
       final safeIdx = initialIndex.clamp(0, uris.length - 1);
+      // ignore: deprecated_member_use
       final playlist = ConcatenatingAudioSource(
         useLazyPreparation: true,
         children: uris.map((u) => AudioSource.uri(u)).toList(),

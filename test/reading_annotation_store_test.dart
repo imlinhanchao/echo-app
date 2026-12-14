@@ -1,7 +1,12 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:echo/core/books/book_file_hash.dart';
+import 'package:echo/core/books/local_library_store.dart';
 import 'package:echo/core/notes/reading_annotation_store.dart';
 import 'package:echo/core/reader/reading_store.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -10,7 +15,7 @@ void main() {
       final now = DateTime.utc(2026, 11, 24, 15, 0, 0);
       final ann = ReadingAnnotation(
         id: 'ann_1',
-        bookId: 7,
+        bookHash: 'hash-book-7',
         chapterIndex: 2,
         startOffset: 10,
         endOffset: 24,
@@ -29,7 +34,7 @@ void main() {
 
       final decoded = ReadingAnnotation.fromJson(ann.toJson());
       expect(decoded.id, 'ann_1');
-      expect(decoded.bookId, 7);
+      expect(decoded.bookHash, 'hash-book-7');
       expect(decoded.chapterIndex, 2);
       expect(decoded.startOffset, 10);
       expect(decoded.endOffset, 24);
@@ -82,10 +87,11 @@ void main() {
       final store1 = PersistentReadingAnnotationStore(rootDirOverride: dir);
       final t1 = DateTime.utc(2026, 11, 24, 10, 0);
       final t2 = DateTime.utc(2026, 11, 24, 10, 1);
+      final hash = BookFileHash.ofBytes(utf8.encode('book-12'));
       await store1.upsert(
         ReadingAnnotation(
           id: 'a2',
-          bookId: 12,
+          bookHash: hash,
           chapterIndex: 1,
           startOffset: 30,
           endOffset: 42,
@@ -98,7 +104,7 @@ void main() {
       await store1.upsert(
         ReadingAnnotation(
           id: 'a1',
-          bookId: 12,
+          bookHash: hash,
           chapterIndex: 0,
           startOffset: 5,
           endOffset: 15,
@@ -111,24 +117,25 @@ void main() {
       );
 
       final store2 = PersistentReadingAnnotationStore(rootDirOverride: dir);
-      final loaded = await store2.listForBook(12);
+      final loaded = await store2.listForBook(hash);
       expect(loaded.length, 2);
       expect(loaded[0].id, 'a1');
       expect(loaded[1].id, 'a2');
       expect(loaded[0].note, '关键伏笔');
       expect(loaded[1].color, ReadingHighlightColor.sage);
 
-      await store2.delete(12, 'a1');
-      final afterDelete = await store2.listForBook(12);
+      await store2.delete(hash, 'a1');
+      final afterDelete = await store2.listForBook(hash);
       expect(afterDelete.map((e) => e.id).toList(), <String>['a2']);
 
-      await store2.deleteAllForBook(12);
-      expect(await store2.listForBook(12), isEmpty);
+      await store2.deleteAllForBook(hash);
+      expect(await store2.listForBook(hash), isEmpty);
     });
 
     test('BookAnnotationsController normalizes, sorts, updates and removes', () async {
       final store = MemoryReadingAnnotationStore();
-      final ctrl = BookAnnotationsController(store, 99);
+      final hash = BookFileHash.ofBytes(utf8.encode('book-99'));
+      final ctrl = BookAnnotationsController(store, hash);
       addTearDown(ctrl.dispose);
 
       await ctrl.add(
@@ -170,7 +177,8 @@ void main() {
 
     test('BookAnnotationsController.setAlignedOriginalRange persists range without mutating updatedAt or deleted notes', () async {
       final store = MemoryReadingAnnotationStore();
-      final ctrl = BookAnnotationsController(store, 101);
+      final hash = BookFileHash.ofBytes(utf8.encode('book-101'));
+      final ctrl = BookAnnotationsController(store, hash);
       addTearDown(ctrl.dispose);
 
       final created = await ctrl.add(
@@ -216,7 +224,7 @@ void main() {
         alignedOrigEnd: 20,
       );
       expect(ctrl.state, isEmpty);
-      expect(await store.listForBook(101), isEmpty);
+      expect(await store.listForBook(hash), isEmpty);
     });
 
     test('buildStyledPageSegments handles clamping, overlaps, notes priority, and active cue', () {
@@ -243,7 +251,7 @@ void main() {
       final now = DateTime.utc(2026, 11, 24, 12, 0);
       final pureHighlight = ReadingAnnotation(
         id: 'hl',
-        bookId: 1,
+        bookHash: 'hash-book-1',
         chapterIndex: 1,
         startOffset: 95, // starts on previous page
         endOffset: 110,
@@ -254,7 +262,7 @@ void main() {
       );
       final noteHighlight = ReadingAnnotation(
         id: 'nt',
-        bookId: 1,
+        bookHash: 'hash-book-1',
         chapterIndex: 1,
         startOffset: 105,
         endOffset: 115,
@@ -266,7 +274,7 @@ void main() {
       );
       final otherChapterAnn = ReadingAnnotation(
         id: 'other',
-        bookId: 1,
+        bookHash: 'hash-book-1',
         chapterIndex: 0,
         startOffset: 100,
         endOffset: 110,
@@ -349,6 +357,181 @@ void main() {
       expect(capped!.end - capped.start, lessThanOrEqualTo(14));
       expect(capped.start, lessThanOrEqualTo(15));
       expect(capped.end, greaterThan(15));
+    });
+
+    test('BookFileHash computes SHA-256 for bytes and files and validates format', () async {
+      final bytes = utf8.encode('Hello world.\n\nSecond paragraph.');
+      final expected = BookFileHash.ofBytes(bytes);
+      expect(BookFileHash.isValid(expected), isTrue);
+      expect(BookFileHash.ofBytes(const <int>[]), isEmpty);
+      expect(BookFileHash.isValid(''), isFalse);
+      expect(BookFileHash.isValid('not-a-hash'), isFalse);
+      expect(BookFileHash.isValid('../escape'), isFalse);
+      expect(BookFileHash.isValid(expected.toUpperCase()), isFalse);
+
+      final dir = await Directory.systemTemp.createTemp('echo_file_hash_');
+      addTearDown(() async {
+        if (await dir.exists()) await dir.delete(recursive: true);
+      });
+      final missing = File('${dir.path}${Platform.pathSeparator}missing.epub');
+      expect(await BookFileHash.ofFile(missing), isEmpty);
+
+      final empty = File('${dir.path}${Platform.pathSeparator}empty.epub');
+      await empty.writeAsBytes(const <int>[]);
+      expect(await BookFileHash.ofFile(empty), isEmpty);
+
+      final file = File('${dir.path}${Platform.pathSeparator}book.txt');
+      await file.writeAsBytes(bytes, flush: true);
+      expect(await BookFileHash.ofFile(file), expected);
+    });
+
+    test('ReadingAnnotationStore rejects invalid/traversal bookHash and serializes concurrent writes', () async {
+      final dir = await Directory.systemTemp.createTemp('echo_ann_conc_');
+      addTearDown(() async {
+        if (await dir.exists()) await dir.delete(recursive: true);
+      });
+      final persistent = PersistentReadingAnnotationStore(rootDirOverride: dir);
+      final memory = MemoryReadingAnnotationStore();
+      final now = DateTime.utc(2026, 11, 24, 12, 0);
+
+      for (final badHash in <String>['', 'not-a-hash', '../escape']) {
+        expect(await persistent.listForBook(badHash), isEmpty);
+        expect(await memory.listForBook(badHash), isEmpty);
+        await expectLater(
+          () => persistent.upsert(
+            ReadingAnnotation(
+              id: 'bad',
+              bookHash: badHash,
+              chapterIndex: 0,
+              startOffset: 0,
+              endOffset: 3,
+              quote: 'abc',
+              createdAt: now,
+              updatedAt: now,
+            ),
+          ),
+          throwsArgumentError,
+        );
+        await expectLater(
+          () => memory.upsert(
+            ReadingAnnotation(
+              id: 'bad',
+              bookHash: badHash,
+              chapterIndex: 0,
+              startOffset: 0,
+              endOffset: 3,
+              quote: 'abc',
+              createdAt: now,
+              updatedAt: now,
+            ),
+          ),
+          throwsArgumentError,
+        );
+      }
+
+      // 并发写入同一本书的 12 条划线，不应丢写，也不应残留 .tmp 文件
+      final validHash = BookFileHash.ofBytes(utf8.encode('concurrent-book'));
+      await Future.wait(
+        List<Future<ReadingAnnotation>>.generate(
+          12,
+          (i) => persistent.upsert(
+            ReadingAnnotation(
+              id: 'c_$i',
+              bookHash: validHash,
+              chapterIndex: 0,
+              startOffset: i * 10,
+              endOffset: i * 10 + 5,
+              quote: '片段$i',
+              createdAt: now,
+              updatedAt: now,
+            ),
+          ),
+        ),
+      );
+      final saved = await persistent.listForBook(validHash);
+      expect(saved.length, 12);
+      final leftovers = dir
+          .listSync()
+          .where((e) => e.path.endsWith('.tmp'))
+          .toList();
+      expect(leftovers, isEmpty);
+    });
+
+    test('LocalLibraryStore preserves fileHash across reload, re-import, and legacy backfill', () async {
+      final libDir = await Directory.systemTemp.createTemp('echo_lib_hash_');
+      final annDir = await Directory.systemTemp.createTemp('echo_ann_reimport_');
+      addTearDown(() async {
+        if (await libDir.exists()) await libDir.delete(recursive: true);
+        if (await annDir.exists()) await annDir.delete(recursive: true);
+      });
+
+      final rawBytes = Uint8List.fromList(
+        utf8.encode('第一章 初见\n\n同一份源文件字节在删书重导后应继续对应同一份划线。'),
+      );
+      final expectedHash = BookFileHash.ofBytes(rawBytes);
+
+      final store = LocalLibraryStore(rootDir: libDir);
+      final imported1 = await store.importBytes(rawBytes, filename: 'novel.txt');
+      expect(imported1.fileHash, expectedHash);
+
+      // 重载后保留 fileHash
+      final reloaded = LocalLibraryStore(rootDir: libDir);
+      final list1 = await reloaded.listBooks();
+      expect(list1.single.fileHash, expectedHash);
+
+      // 在该 fileHash 下保存划线
+      final annStore = PersistentReadingAnnotationStore(rootDirOverride: annDir);
+      final container1 = ProviderContainer(
+        overrides: [
+          readingAnnotationStoreProvider.overrideWithValue(annStore),
+        ],
+      );
+      addTearDown(container1.dispose);
+      final created = await container1
+          .read(bookAnnotationsProvider(imported1.fileHash).notifier)
+          .add(
+            chapterIndex: 0,
+            startOffset: 0,
+            endOffset: 4,
+            quote: '同一份源',
+          );
+
+      // 删书后用相同字节重新导入（新 bookId != 旧 bookId，但 fileHash 一致）
+      await reloaded.deleteBook(imported1.id);
+      final imported2 = await reloaded.importBytes(rawBytes, filename: 'novel.txt');
+      expect(imported2.id, isNot(imported1.id));
+      expect(imported2.fileHash, expectedHash);
+
+      final container2 = ProviderContainer(
+        overrides: [
+          readingAnnotationStoreProvider.overrideWithValue(annStore),
+        ],
+      );
+      addTearDown(container2.dispose);
+      container2.read(bookAnnotationsProvider(imported2.fileHash));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      final loadedAfterReimport = container2.read(
+        bookAnnotationsProvider(imported2.fileHash),
+      );
+      expect(loadedAfterReimport.map((a) => a.id), <String>[created.id]);
+
+      // 模拟缺少 file_hash 的老 index.json：reload/ensureLoaded 应自动从 source.<ext> 补算回写
+      final indexFile = File('${libDir.path}${Platform.pathSeparator}index.json');
+      final indexJson = jsonDecode(await indexFile.readAsString()) as Map<String, dynamic>;
+      final booksJson = indexJson['books'] as List<dynamic>;
+      (booksJson.single as Map<String, dynamic>).remove('file_hash');
+      await indexFile.writeAsString(jsonEncode(indexJson), flush: true);
+
+      final backfillStore = LocalLibraryStore(rootDir: libDir);
+      final backfilled = await backfillStore.listBooks();
+      expect(backfilled.single.fileHash, expectedHash);
+
+      // 已持久化到磁盘
+      final diskJson = jsonDecode(await indexFile.readAsString()) as Map<String, dynamic>;
+      expect(
+        ((diskJson['books'] as List<dynamic>).single as Map<String, dynamic>)['file_hash'],
+        expectedHash,
+      );
     });
   });
 }

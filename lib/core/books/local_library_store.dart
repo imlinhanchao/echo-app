@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import '../api/models.dart';
 import '../offline/offline_store.dart';
 import '../reader/reading_store.dart';
+import 'book_file_hash.dart';
 import 'epub_parser.dart';
 import 'txt_parser.dart';
 
@@ -66,6 +67,42 @@ class LocalLibraryStore {
     if (_loaded) return;
     await reload();
     await _reconcileInterruptedConversions();
+    await _backfillMissingFileHashes();
+  }
+
+  /// 为缺少 `file_hash` 的已有本地书籍从磁盘源文件流式补算 SHA-256 并回写索引。
+  Future<int> _backfillMissingFileHashes() async {
+    if (_books.isEmpty) return 0;
+    final root = await _ensureRoot();
+    var changed = 0;
+    final next = <LibraryBook>[];
+    for (final book in _books) {
+      if (BookFileHash.isValid(book.fileHash)) {
+        next.add(book);
+        continue;
+      }
+      final ext = book.format.isEmpty ? 'txt' : book.format;
+      final sourceFile = File(
+        p.join(root.path, 'books', '${book.id}', 'source.$ext'),
+      );
+      String hash = '';
+      try {
+        hash = await BookFileHash.ofFile(sourceFile);
+      } catch (_) {
+        hash = '';
+      }
+      if (BookFileHash.isValid(hash)) {
+        next.add(book.copyWith(fileHash: hash));
+        changed++;
+      } else {
+        next.add(book);
+      }
+    }
+    if (changed > 0) {
+      _books = next;
+      await _persistIndex();
+    }
+    return changed;
   }
 
   /// 进程被系统回收/用户强杀后，书库里会残留 status=running 的有声书记录，
@@ -235,6 +272,7 @@ class LocalLibraryStore {
     final sourceExt = parsed.format.isEmpty ? 'txt' : parsed.format;
     final destFile = File(p.join(bookDir.path, 'source.$sourceExt'));
     await destFile.writeAsBytes(bytes, flush: true);
+    final fileHash = BookFileHash.ofBytes(bytes);
 
     // 2. 保存提取的封面
     var coverPath = coverUrlFallback ?? '';
@@ -282,6 +320,7 @@ class LocalLibraryStore {
       language: parsed.language,
       format: sourceExt,
       sizeBytes: bytes.length,
+      fileHash: fileHash,
       coverUrl: coverPath,
       description: parsed.description,
       status: 'ready',
@@ -438,6 +477,7 @@ class LocalLibraryStore {
     'language': b.language,
     'format': b.format,
     'size_bytes': b.sizeBytes,
+    'file_hash': b.fileHash,
     'cover_url': b.coverUrl,
     'description': b.description,
     'status': b.status,

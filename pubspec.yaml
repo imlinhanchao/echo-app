@@ -1,7 +1,7 @@
 name: echo
 description: "Echo · 回声 — 跨平台听看一体书客户端（Flutter）"
 publish_to: 'none'
-version: 0.4.7+407
+version: 0.4.8+408
 
 environment:
   sdk: ^3.10.8
@@ -25,6 +25,7 @@ dependencies:
   sherpa_onnx: ^1.12.11
   file_picker: ^12.2.0
   archive: ^3.6.1
+  crypto: ^3.0.6
   xml: ^6.5.0
   html: ^0.15.4
   path: ^1.9.0
@@ -115,4 +116,3 @@ flutter_launcher_icons:
   linux:
     generate: true
     image_path: "assets/icon/app_icon.png"
-

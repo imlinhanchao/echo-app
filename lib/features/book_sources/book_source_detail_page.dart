@@ -234,7 +234,9 @@ class _BookSourceDetailPageState extends ConsumerState<BookSourceDetailPage> {
           actions: [
             TextButton(
               onPressed: () {
-                Share.share(jsonText, subject: '$sourceName 书源配置');
+                SharePlus.instance.share(
+                  ShareParams(text: jsonText, subject: '$sourceName 书源配置'),
+                );
                 Navigator.of(dlgCtx).pop();
               },
               child: const Text('系统分享'),
