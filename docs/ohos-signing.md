@@ -4,6 +4,29 @@
 > 通过 `hdc tconn <ip>:<port>` 连接。未签名 HAP 只能装模拟器，
 > 真机会报 `9568320 no signature file`。
 
+## 一键脚本（推荐）
+
+```bash
+# 打包并安装到 157（默认设备 192.168.50.157:38647）
+scripts/build_install_ohos.sh
+
+# 指定设备 / 安装后截图 / 只安装不启动 / 跳过构建
+scripts/build_install_ohos.sh 192.168.50.157:38647 --shot /tmp/echo.png
+scripts/build_install_ohos.sh --no-launch
+scripts/build_install_ohos.sh --skip-build
+```
+
+脚本流程：下载 sherpa arm64 库 → `devecocli signature generate --type debug` →
+`flutter build hap --release --codesign`（版本号取自 `pubspec.yaml`）→ `hdc tconn` →
+`install -r` → 启动 →（可选）截图。
+
+- 签名配置只在脚本运行期间写入 `ohos/build-profile.json5`，退出（含失败）自动还原
+- `pubspec.lock` 若运行前是干净的，退出时也会还原
+- 需要：已 `devecocli auth login`、设备与电脑同一 Wi-Fi 且解锁
+- 默认设备可用 `OHOS_DEVICE` 覆盖；`HARMONYOS_CLT` / `HARMONYOS_FLUTTER` 可覆盖工具链路径
+- 若报 `9568332 install sign info inconsistent`：设备上之前装的是未签名/其它证书的包，
+  先 `hdc -t <device> uninstall org.hancel.echo` 再重试（会清数据）
+
 ## 一次性准备：Huawei 账号登录
 
 `devecocli` 已全局安装（v1.3.12）。登录需要浏览器完成华为账号授权：
