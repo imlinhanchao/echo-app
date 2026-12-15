@@ -39,6 +39,7 @@ import '../player/player_sheet.dart' show openPlayer;
 import '../settings/translation_model_page.dart';
 import '../tts/tts_model_manager_page.dart';
 import 'reader_annotation_sheets.dart';
+import 'reader_selection_geometry.dart';
 
 /// 在单页正文中定位当前朗读句的字符区间（支持跨换行/空白差异的容错匹配）。
 ({int start, int end})? findCueSpanInPage(String pageText, String cueText) {
@@ -4310,9 +4311,22 @@ class _SelectableReaderPageState extends State<_SelectableReaderPage> {
       <String, TapGestureRecognizer>{};
   int? _selStart;
   int? _selEnd;
-  int? _dragAnchor;
+  OverlayEntry? _handlesEntry;
   OverlayEntry? _toolbarEntry;
+  OverlayEntry? _magnifierEntry;
+  bool _overlaySyncScheduled = false;
   bool _lastReportedActive = false;
+
+  bool _isDraggingSelection = false;
+  bool? _activeDragIsStart;
+  int? _handleAnchor;
+  Offset? _handleTouchOffset;
+  bool _handlePreferForward = true;
+  Offset? _longPressStartGlobal;
+  int? _longPressHitOffset;
+  bool _longPressMoved = false;
+  Offset? _magnifierFocalOverlay;
+  Offset? _magnifierFingerOverlay;
 
   bool get _hasSelection =>
       _selStart != null && _selEnd != null && _selStart! < _selEnd!;
@@ -4329,8 +4343,7 @@ class _SelectableReaderPageState extends State<_SelectableReaderPage> {
 
   @override
   void dispose() {
-    _toolbarEntry?.remove();
-    _toolbarEntry = null;
+    _removeAllSelectionOverlays();
     for (final recognizer in _annotationRecognizers.values) {
       recognizer.dispose();
     }
@@ -4369,25 +4382,102 @@ class _SelectableReaderPageState extends State<_SelectableReaderPage> {
     });
   }
 
-  void _clearSelection({bool notifyState = true}) {
+  void _removeToolbarOverlay() {
     _toolbarEntry?.remove();
     _toolbarEntry = null;
+  }
+
+  void _removeHandlesOverlay() {
+    _handlesEntry?.remove();
+    _handlesEntry = null;
+  }
+
+  void _removeMagnifierOverlay() {
+    _magnifierEntry?.remove();
+    _magnifierEntry = null;
+  }
+
+  void _removeAllSelectionOverlays() {
+    _removeMagnifierOverlay();
+    _removeToolbarOverlay();
+    _removeHandlesOverlay();
+  }
+
+  void _resetDragState() {
+    _isDraggingSelection = false;
+    _activeDragIsStart = null;
+    _handleAnchor = null;
+    _handleTouchOffset = null;
+    _handlePreferForward = true;
+    _longPressStartGlobal = null;
+    _longPressHitOffset = null;
+    _longPressMoved = false;
+    _magnifierFocalOverlay = null;
+    _magnifierFingerOverlay = null;
+  }
+
+  void _clearSelection({bool notifyState = true}) {
+    _removeAllSelectionOverlays();
     _selStart = null;
     _selEnd = null;
-    _dragAnchor = null;
+    _resetDragState();
     _reportSelectionActive(false);
     if (notifyState && mounted) {
       setState(() {});
     }
   }
 
-  int _hitTestOffset(RenderParagraph paragraph, Offset globalPos) {
+  void _scheduleOverlaySync() {
+    if (!_hasSelection || _overlaySyncScheduled) return;
+    _overlaySyncScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _overlaySyncScheduled = false;
+      if (!mounted || !_hasSelection) return;
+      _handlesEntry?.markNeedsBuild();
+      if (_isDraggingSelection) {
+        _magnifierEntry?.markNeedsBuild();
+      } else {
+        _toolbarEntry?.markNeedsBuild();
+      }
+    });
+  }
+
+  int _hitTestCaretOffset(RenderParagraph paragraph, Offset globalPos) {
     final local = paragraph.globalToLocal(globalPos);
     final clamped = Offset(
       local.dx.clamp(0.0, paragraph.size.width),
       local.dy.clamp(0.0, paragraph.size.height),
     );
     return paragraph.getPositionForOffset(clamped).offset;
+  }
+
+  int _hitTestCharacterOffset(RenderParagraph paragraph, Offset globalPos) {
+    final textLen = widget.page.text.length;
+    if (textLen == 0) return 0;
+    final local = paragraph.globalToLocal(globalPos);
+    final clamped = Offset(
+      local.dx.clamp(0.0, paragraph.size.width),
+      local.dy.clamp(0.0, paragraph.size.height),
+    );
+    final pos = paragraph.getPositionForOffset(clamped);
+    if (pos.offset >= textLen) {
+      return textLen - 1;
+    }
+    if (pos.offset > 0) {
+      final prevBoxes = paragraph.getBoxesForSelection(
+        TextSelection(baseOffset: pos.offset - 1, extentOffset: pos.offset),
+      );
+      if (prevBoxes.isNotEmpty) {
+        final prevBox = prevBoxes.last;
+        if (clamped.dx >= prevBox.left &&
+            clamped.dx <= prevBox.right &&
+            clamped.dy >= prevBox.top &&
+            clamped.dy <= prevBox.bottom) {
+          return pos.offset - 1;
+        }
+      }
+    }
+    return pos.offset;
   }
 
   List<TextBox> _computeSelectionBoxes(RenderParagraph? paragraph) {
@@ -4413,100 +4503,280 @@ class _SelectableReaderPageState extends State<_SelectableReaderPage> {
             ),
           );
         }
-        if (boxes.isNotEmpty) return boxes;
+        if (boxes.isNotEmpty) return normalizeSelectionBoxes(boxes);
       }
     }
-    return paragraph.getBoxesForSelection(
-      TextSelection(baseOffset: _selStart!, extentOffset: _selEnd!),
+    return normalizeSelectionBoxes(
+      paragraph.getBoxesForSelection(
+        TextSelection(baseOffset: _selStart!, extentOffset: _selEnd!),
+      ),
     );
+  }
+
+  RenderBox? _findOverlayRenderBox() {
+    return Overlay.maybeOf(context)?.context.findRenderObject() as RenderBox?;
+  }
+
+  Offset _globalToOverlay(Offset globalPosition, RenderBox? overlayBox) {
+    return overlayBox != null
+        ? overlayBox.globalToLocal(globalPosition)
+        : globalPosition;
+  }
+
+  Offset? _computeEdgeFocalInOverlay(
+    RenderParagraph paragraph, {
+    required bool isStartEdge,
+    RenderBox? overlayBox,
+  }) {
+    final boxes = _computeSelectionBoxes(paragraph);
+    if (boxes.isEmpty) return null;
+    final box = isStartEdge ? boxes.first : boxes.last;
+    final local = Offset(
+      isStartEdge ? box.left : box.right,
+      (box.top + box.bottom) / 2,
+    );
+    return overlayBox != null
+        ? paragraph.localToGlobal(local, ancestor: overlayBox)
+        : paragraph.localToGlobal(local);
+  }
+
+  void _updateMagnifierTargets({
+    required RenderParagraph paragraph,
+    required bool isStartEdge,
+    required Offset fallbackGlobal,
+    required Offset fingerGlobal,
+  }) {
+    final overlayBox = _findOverlayRenderBox();
+    _magnifierFocalOverlay =
+        _computeEdgeFocalInOverlay(
+          paragraph,
+          isStartEdge: isStartEdge,
+          overlayBox: overlayBox,
+        ) ??
+        _globalToOverlay(fallbackGlobal, overlayBox);
+    _magnifierFingerOverlay = _globalToOverlay(fingerGlobal, overlayBox);
   }
 
   void _onLongPressStart(LongPressStartDetails details) {
     final paragraph = _findRenderParagraph();
     if (paragraph == null || widget.page.text.isEmpty) return;
-    final offset = _hitTestOffset(paragraph, details.globalPosition);
-    final span = expandInitialSelection(widget.page.text, offset);
+    final hitOffset = _hitTestCharacterOffset(paragraph, details.globalPosition);
+    final span = expandInitialSelection(widget.page.text, hitOffset);
     if (span == null) return;
+    unawaited(HapticFeedback.selectionClick());
+    _longPressStartGlobal = details.globalPosition;
+    _longPressHitOffset = hitOffset;
+    _longPressMoved = false;
+    _isDraggingSelection = false;
+    _activeDragIsStart = null;
+    _magnifierFocalOverlay = null;
+    _magnifierFingerOverlay = null;
+    _removeToolbarOverlay();
+    _removeMagnifierOverlay();
     setState(() {
       _selStart = span.start;
       _selEnd = span.end;
-      _dragAnchor = span.start;
     });
     _reportSelectionActive(true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _showOrUpdateToolbar();
+      if (mounted && _hasSelection) _showOrUpdateHandles();
     });
   }
 
   void _onLongPressMoveUpdate(LongPressMoveUpdateDetails details) {
-    final anchor = _dragAnchor;
+    final hitOffset = _longPressHitOffset;
+    final startGlobal = _longPressStartGlobal;
     final paragraph = _findRenderParagraph();
     final textLen = widget.page.text.length;
-    if (anchor == null || paragraph == null || textLen == 0) return;
-    final raw = _hitTestOffset(
-      paragraph,
-      details.globalPosition,
-    ).clamp(0, textLen);
-    var start = math.min(anchor, raw);
-    var end = math.max(anchor, raw);
-    if (start == end) {
-      if (end < textLen) {
-        end++;
-      } else if (start > 0) {
-        start--;
-      }
-    }
-    if (start == _selStart && end == _selEnd) return;
-    setState(() {
-      _selStart = start;
-      _selEnd = end;
-    });
-    _showOrUpdateToolbar();
-  }
-
-  void _updateHandle({required bool isStart, required Offset globalPosition}) {
-    final paragraph = _findRenderParagraph();
-    final curStart = _selStart;
-    final curEnd = _selEnd;
-    final textLen = widget.page.text.length;
-    if (paragraph == null ||
-        curStart == null ||
-        curEnd == null ||
+    if (hitOffset == null ||
+        startGlobal == null ||
+        paragraph == null ||
         textLen == 0) {
       return;
     }
-    final offset = _hitTestOffset(paragraph, globalPosition).clamp(0, textLen);
-    var nextStart = curStart;
-    var nextEnd = curEnd;
-    if (isStart) {
-      if (offset < curEnd) {
-        nextStart = offset;
-      } else if (offset > curEnd) {
-        nextStart = curEnd;
-        nextEnd = offset;
-      } else {
-        nextStart = math.max(0, curEnd - 1);
-      }
-    } else {
-      if (offset > curStart) {
-        nextEnd = offset;
-      } else if (offset < curStart) {
-        nextEnd = curStart;
-        nextStart = offset;
-      } else {
-        nextEnd = math.min(textLen, curStart + 1);
-      }
+    if (!_longPressMoved &&
+        (details.globalPosition - startGlobal).distance <
+            kLongPressMoveDeadZone) {
+      return;
     }
-    if (nextStart == curStart && nextEnd == curEnd) return;
-    setState(() {
-      _selStart = nextStart;
-      _selEnd = nextEnd;
-    });
+    if (!_longPressMoved) {
+      _longPressMoved = true;
+      _isDraggingSelection = true;
+      _removeToolbarOverlay();
+    }
+
+    final raw = _hitTestCaretOffset(paragraph, details.globalPosition);
+    final next = computeLongPressSweepRange(
+      hitOffset: hitOffset,
+      currentOffset: raw,
+      textLength: textLen,
+      text: widget.page.text,
+    );
+    if (next == null) return;
+
+    final rangeChanged = next.start != _selStart || next.end != _selEnd;
+    _activeDragIsStart = next.movingIsStart;
+    if (rangeChanged) {
+      setState(() {
+        _selStart = next.start;
+        _selEnd = next.end;
+      });
+    } else if (!_isDraggingSelection) {
+      setState(() {});
+    }
+    _updateMagnifierTargets(
+      paragraph: paragraph,
+      isStartEdge: next.movingIsStart,
+      fallbackGlobal: details.globalPosition,
+      fingerGlobal: details.globalPosition,
+    );
+    _showOrUpdateHandles();
+    _showOrUpdateMagnifier();
+  }
+
+  void _finishLongPressSelection() {
+    if (!_hasSelection) return;
+    _isDraggingSelection = false;
+    _longPressMoved = false;
+    _longPressStartGlobal = null;
+    _longPressHitOffset = null;
+    _activeDragIsStart = null;
+    _magnifierFocalOverlay = null;
+    _magnifierFingerOverlay = null;
+    _removeMagnifierOverlay();
+    if (mounted) {
+      setState(() {});
+    }
+    _showOrUpdateHandles();
     _showOrUpdateToolbar();
   }
 
-  void _showOrUpdateToolbar() {
+  void _initHandleDrag({required bool isStart, required Offset globalPosition}) {
+    final paragraph = _findRenderParagraph();
+    final curStart = _selStart;
+    final curEnd = _selEnd;
+    if (paragraph == null || curStart == null || curEnd == null) return;
+    final boxes = _computeSelectionBoxes(paragraph);
+    if (boxes.isEmpty) return;
+
+    final targetBox = isStart ? boxes.first : boxes.last;
+    final targetLocal = Offset(
+      isStart ? targetBox.left : targetBox.right,
+      (targetBox.top + targetBox.bottom) / 2,
+    );
+    final targetGlobal = paragraph.localToGlobal(targetLocal);
+    _handleTouchOffset = targetGlobal - globalPosition;
+    _handleAnchor = isStart ? curEnd : curStart;
+    _handlePreferForward = !isStart;
+    _activeDragIsStart = isStart;
+  }
+
+  void _onHandlePanDown(bool isStart, DragDownDetails details) {
+    _initHandleDrag(isStart: isStart, globalPosition: details.globalPosition);
+  }
+
+  void _onHandlePanStart(bool isStart, DragStartDetails details) {
+    if (_handleAnchor == null || _handleTouchOffset == null) {
+      _initHandleDrag(isStart: isStart, globalPosition: details.globalPosition);
+    }
+    final paragraph = _findRenderParagraph();
+    if (paragraph == null || !_hasSelection) return;
+    _isDraggingSelection = true;
+    _removeToolbarOverlay();
+    unawaited(HapticFeedback.selectionClick());
+    final effectiveGlobal =
+        details.globalPosition + (_handleTouchOffset ?? Offset.zero);
+    _updateMagnifierTargets(
+      paragraph: paragraph,
+      isStartEdge: _activeDragIsStart ?? isStart,
+      fallbackGlobal: effectiveGlobal,
+      fingerGlobal: details.globalPosition,
+    );
+    setState(() {});
+    _showOrUpdateHandles();
+    _showOrUpdateMagnifier();
+  }
+
+  void _onHandlePanUpdate(bool isStart, DragUpdateDetails details) {
+    if (_handleAnchor == null) {
+      _initHandleDrag(isStart: isStart, globalPosition: details.globalPosition);
+    }
+    final paragraph = _findRenderParagraph();
+    final anchor = _handleAnchor;
+    final textLen = widget.page.text.length;
+    if (paragraph == null || anchor == null || textLen == 0) return;
+
+    if (!_isDraggingSelection) {
+      _isDraggingSelection = true;
+      _removeToolbarOverlay();
+    }
+
+    final effectiveGlobal =
+        details.globalPosition + (_handleTouchOffset ?? Offset.zero);
+    final raw = _hitTestCaretOffset(paragraph, effectiveGlobal);
+    final next = computeDraggedSelectionRange(
+      anchor: anchor,
+      currentOffset: raw,
+      textLength: textLen,
+      preferForwardOnEqual: _handlePreferForward,
+      text: widget.page.text,
+    );
+    if (next == null) return;
+
+    _handlePreferForward = next.preferForwardOnEqual;
+    _activeDragIsStart = next.movingIsStart;
+    if (next.start != _selStart || next.end != _selEnd) {
+      setState(() {
+        _selStart = next.start;
+        _selEnd = next.end;
+      });
+    }
+    _updateMagnifierTargets(
+      paragraph: paragraph,
+      isStartEdge: next.movingIsStart,
+      fallbackGlobal: effectiveGlobal,
+      fingerGlobal: details.globalPosition,
+    );
+    _showOrUpdateHandles();
+    _showOrUpdateMagnifier();
+  }
+
+  void _onHandlePanEndOrCancel() {
+    final wasDragging = _isDraggingSelection;
+    _isDraggingSelection = false;
+    _activeDragIsStart = null;
+    _handleAnchor = null;
+    _handleTouchOffset = null;
+    _magnifierFocalOverlay = null;
+    _magnifierFingerOverlay = null;
+    _removeMagnifierOverlay();
+    if (wasDragging && mounted) {
+      setState(() {});
+    }
+    if (_hasSelection) {
+      _showOrUpdateHandles();
+      _showOrUpdateToolbar();
+    }
+  }
+
+  void _showOrUpdateHandles() {
     if (!mounted || !_hasSelection) return;
+    final overlay = Overlay.maybeOf(context);
+    if (overlay == null) return;
+    if (_handlesEntry == null) {
+      _handlesEntry = OverlayEntry(builder: _buildHandlesOverlay);
+      final aboveEntry =
+          (_toolbarEntry?.mounted ?? false)
+              ? _toolbarEntry
+              : ((_magnifierEntry?.mounted ?? false) ? _magnifierEntry : null);
+      overlay.insert(_handlesEntry!, below: aboveEntry);
+    } else {
+      _handlesEntry!.markNeedsBuild();
+    }
+  }
+
+  void _showOrUpdateToolbar() {
+    if (!mounted || !_hasSelection || _isDraggingSelection) return;
     final overlay = Overlay.maybeOf(context);
     if (overlay == null) return;
     if (_toolbarEntry == null) {
@@ -4515,6 +4785,170 @@ class _SelectableReaderPageState extends State<_SelectableReaderPage> {
     } else {
       _toolbarEntry!.markNeedsBuild();
     }
+  }
+
+  void _showOrUpdateMagnifier() {
+    if (!mounted ||
+        !_hasSelection ||
+        !_isDraggingSelection ||
+        _magnifierFocalOverlay == null ||
+        _magnifierFingerOverlay == null) {
+      return;
+    }
+    final overlay = Overlay.maybeOf(context);
+    if (overlay == null) return;
+    if (_magnifierEntry == null) {
+      _magnifierEntry = OverlayEntry(builder: _buildMagnifierOverlay);
+      overlay.insert(_magnifierEntry!);
+    } else {
+      _magnifierEntry!.markNeedsBuild();
+    }
+  }
+
+  Widget _buildHandlesOverlay(BuildContext overlayContext) {
+    final s = _selStart;
+    final e = _selEnd;
+    final paragraph = _findRenderParagraph();
+    if (s == null || e == null || s >= e || paragraph == null) {
+      return const SizedBox.shrink();
+    }
+    final boxes = _computeSelectionBoxes(paragraph);
+    if (boxes.isEmpty) return const SizedBox.shrink();
+
+    final overlayBox =
+        Overlay.maybeOf(overlayContext)?.context.findRenderObject()
+            as RenderBox?;
+    final overlaySize = overlayBox?.size ?? MediaQuery.sizeOf(overlayContext);
+    final tokens = Theme.of(context).extension<EchoTokens>()!;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final borderColor = isDark
+        ? Colors.white.withValues(alpha: 0.85)
+        : Colors.white;
+
+    final firstBox = boxes.first;
+    final lastBox = boxes.last;
+    final startAnchor = overlayBox != null
+        ? paragraph.localToGlobal(
+            Offset(firstBox.left, firstBox.bottom),
+            ancestor: overlayBox,
+          )
+        : paragraph.localToGlobal(Offset(firstBox.left, firstBox.bottom));
+    final endAnchor = overlayBox != null
+        ? paragraph.localToGlobal(
+            Offset(lastBox.right, lastBox.bottom),
+            ancestor: overlayBox,
+          )
+        : paragraph.localToGlobal(Offset(lastBox.right, lastBox.bottom));
+
+    final startLayout = computeSelectionHandleLayout(
+      anchor: startAnchor,
+      isStart: true,
+      overlaySize: overlaySize,
+    );
+    final endLayout = computeSelectionHandleLayout(
+      anchor: endAnchor,
+      isStart: false,
+      overlaySize: overlaySize,
+    );
+
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Positioned(
+          left: startLayout.touchLeft,
+          top: startLayout.touchTop,
+          width: startLayout.touchSize,
+          height: startLayout.touchSize,
+          child: _SelectionHandle(
+            handleKey: const Key('reader_selection_handle_start'),
+            color: tokens.primary,
+            borderColor: borderColor,
+            isStart: true,
+            isDragging: _isDraggingSelection && (_activeDragIsStart == true),
+            layout: startLayout,
+            onPanDown: (d) => _onHandlePanDown(true, d),
+            onPanStart: (d) => _onHandlePanStart(true, d),
+            onPanUpdate: (d) => _onHandlePanUpdate(true, d),
+            onPanEnd: (_) => _onHandlePanEndOrCancel(),
+            onPanCancel: _onHandlePanEndOrCancel,
+          ),
+        ),
+        Positioned(
+          left: endLayout.touchLeft,
+          top: endLayout.touchTop,
+          width: endLayout.touchSize,
+          height: endLayout.touchSize,
+          child: _SelectionHandle(
+            handleKey: const Key('reader_selection_handle_end'),
+            color: tokens.primary,
+            borderColor: borderColor,
+            isStart: false,
+            isDragging: _isDraggingSelection && (_activeDragIsStart == false),
+            layout: endLayout,
+            onPanDown: (d) => _onHandlePanDown(false, d),
+            onPanStart: (d) => _onHandlePanStart(false, d),
+            onPanUpdate: (d) => _onHandlePanUpdate(false, d),
+            onPanEnd: (_) => _onHandlePanEndOrCancel(),
+            onPanCancel: _onHandlePanEndOrCancel,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildMagnifierOverlay(BuildContext overlayContext) {
+    final focal = _magnifierFocalOverlay;
+    final finger = _magnifierFingerOverlay;
+    if (!_isDraggingSelection || focal == null || finger == null) {
+      return const SizedBox.shrink();
+    }
+    final overlayBox =
+        Overlay.maybeOf(overlayContext)?.context.findRenderObject()
+            as RenderBox?;
+    final overlaySize = overlayBox?.size ?? MediaQuery.sizeOf(overlayContext);
+    final mediaPadding = MediaQuery.paddingOf(overlayContext);
+    final tokens = Theme.of(context).extension<EchoTokens>()!;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    final rect = computeMagnifierRect(
+      overlaySize: overlaySize,
+      focalPoint: focal,
+      fingerPoint: finger,
+      safeTop: mediaPadding.top,
+      safeBottom: mediaPadding.bottom,
+    );
+
+    return Positioned.fromRect(
+      rect: rect,
+      child: IgnorePointer(
+        child: RawMagnifier(
+          key: const Key('reader_selection_magnifier'),
+          size: rect.size,
+          magnificationScale: 1.35,
+          clipBehavior: Clip.hardEdge,
+          focalPointOffset: focal - rect.center,
+          decoration: MagnifierDecoration(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(26),
+              side: BorderSide(
+                color: tokens.primary.withValues(alpha: 0.72),
+                width: 1.4,
+              ),
+            ),
+            shadows: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.18),
+                blurRadius: 14,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          child: ColoredBox(
+            color: tokens.primary.withValues(alpha: isDark ? 0.05 : 0.04),
+          ),
+        ),
+      ),
+    );
   }
 
   String _selectedQuote(int start, int end) {
@@ -4623,14 +5057,22 @@ class _SelectableReaderPageState extends State<_SelectableReaderPage> {
     );
   }
 
+  void _handleTapAnnotation(ReadingAnnotation ann) {
+    if (_hasSelection) {
+      _clearSelection();
+      return;
+    }
+    widget.onTapAnnotation(ann);
+  }
+
   TapGestureRecognizer _recognizerFor(ReadingAnnotation ann) {
     final existing = _annotationRecognizers[ann.id];
     if (existing != null) {
-      existing.onTap = () => widget.onTapAnnotation(ann);
+      existing.onTap = () => _handleTapAnnotation(ann);
       return existing;
     }
     final created = TapGestureRecognizer()
-      ..onTap = () => widget.onTapAnnotation(ann);
+      ..onTap = () => _handleTapAnnotation(ann);
     _annotationRecognizers[ann.id] = created;
     return created;
   }
@@ -5000,8 +5442,7 @@ class _SelectableReaderPageState extends State<_SelectableReaderPage> {
     final tokens = Theme.of(context).extension<EchoTokens>()!;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final boxes = _computeSelectionBoxes(_findRenderParagraph());
-    final firstBox = boxes.isNotEmpty ? boxes.first : null;
-    final lastBox = boxes.isNotEmpty ? boxes.last : null;
+    _scheduleOverlaySync();
 
     final pageContent = Stack(
       fit: StackFit.passthrough,
@@ -5015,39 +5456,12 @@ class _SelectableReaderPageState extends State<_SelectableReaderPage> {
                   boxes: boxes,
                   color: tokens.primary.withValues(alpha: isDark ? 0.28 : 0.24),
                   edgeColor: tokens.primary,
+                  isDragging: _isDraggingSelection,
                 ),
               ),
             ),
           ),
         KeyedSubtree(key: _textKey, child: _buildPageText(context)),
-        if (firstBox != null)
-          Positioned(
-            left: firstBox.left - 18,
-            top: firstBox.bottom - 4,
-            child: _SelectionHandle(
-              handleKey: const Key('reader_selection_handle_start'),
-              color: tokens.primary,
-              isStart: true,
-              onDragUpdate: (d) => _updateHandle(
-                isStart: true,
-                globalPosition: d.globalPosition,
-              ),
-            ),
-          ),
-        if (lastBox != null)
-          Positioned(
-            left: lastBox.right - 18,
-            top: lastBox.bottom - 4,
-            child: _SelectionHandle(
-              handleKey: const Key('reader_selection_handle_end'),
-              color: tokens.primary,
-              isStart: false,
-              onDragUpdate: (d) => _updateHandle(
-                isStart: false,
-                globalPosition: d.globalPosition,
-              ),
-            ),
-          ),
       ],
     );
 
@@ -5056,9 +5470,8 @@ class _SelectableReaderPageState extends State<_SelectableReaderPage> {
       onTap: _hasSelection ? _clearSelection : widget.onTapCanvas,
       onLongPressStart: _onLongPressStart,
       onLongPressMoveUpdate: _onLongPressMoveUpdate,
-      onLongPressEnd: (_) {
-        if (_hasSelection) _showOrUpdateToolbar();
-      },
+      onLongPressEnd: (_) => _finishLongPressSelection(),
+      onLongPressCancel: _finishLongPressSelection,
       child: widget.page.isBilingual
           ? SingleChildScrollView(
               physics: _hasSelection
@@ -5076,83 +5489,120 @@ class _SelectionHighlightPainter extends CustomPainter {
     required this.boxes,
     required this.color,
     required this.edgeColor,
+    required this.isDragging,
   });
 
   final List<TextBox> boxes;
   final Color color;
   final Color edgeColor;
+  final bool isDragging;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (boxes.isEmpty) return;
     final fillPaint = Paint()..color = color;
-    final edgePaint = Paint()
+    final underlinePaint = Paint()
       ..color = edgeColor.withValues(alpha: 0.75)
       ..strokeWidth = 1.6;
+    final caretPaint = Paint()
+      ..color = edgeColor.withValues(alpha: isDragging ? 0.95 : 0.8)
+      ..strokeWidth = isDragging ? 2.2 : 1.8;
     for (final box in boxes) {
       final rect = box.toRect();
       canvas.drawRRect(
         RRect.fromRectAndRadius(rect, const Radius.circular(3)),
         fillPaint,
       );
-      canvas.drawLine(rect.bottomLeft, rect.bottomRight, edgePaint);
+      canvas.drawLine(rect.bottomLeft, rect.bottomRight, underlinePaint);
     }
     final firstRect = boxes.first.toRect();
     final lastRect = boxes.last.toRect();
-    canvas.drawLine(firstRect.topLeft, firstRect.bottomLeft, edgePaint);
-    canvas.drawLine(lastRect.topRight, lastRect.bottomRight, edgePaint);
+    canvas.drawLine(firstRect.topLeft, firstRect.bottomLeft, caretPaint);
+    canvas.drawLine(lastRect.topRight, lastRect.bottomRight, caretPaint);
   }
 
   @override
   bool shouldRepaint(_SelectionHighlightPainter oldDelegate) =>
       oldDelegate.boxes != boxes ||
       oldDelegate.color != color ||
-      oldDelegate.edgeColor != edgeColor;
+      oldDelegate.edgeColor != edgeColor ||
+      oldDelegate.isDragging != isDragging;
 }
 
 class _SelectionHandle extends StatelessWidget {
   const _SelectionHandle({
     required this.handleKey,
     required this.color,
+    required this.borderColor,
     required this.isStart,
-    required this.onDragUpdate,
+    required this.isDragging,
+    required this.layout,
+    required this.onPanDown,
+    required this.onPanStart,
+    required this.onPanUpdate,
+    required this.onPanEnd,
+    required this.onPanCancel,
   });
 
   final Key handleKey;
   final Color color;
+  final Color borderColor;
   final bool isStart;
-  final GestureDragUpdateCallback onDragUpdate;
+  final bool isDragging;
+  final SelectionHandleLayout layout;
+  final GestureDragDownCallback onPanDown;
+  final GestureDragStartCallback onPanStart;
+  final GestureDragUpdateCallback onPanUpdate;
+  final GestureDragEndCallback onPanEnd;
+  final GestureDragCancelCallback onPanCancel;
 
   @override
   Widget build(BuildContext context) {
+    final radius = Radius.circular(layout.visualSize / 2);
     return GestureDetector(
       key: handleKey,
       behavior: HitTestBehavior.opaque,
-      onPanUpdate: onDragUpdate,
-      child: SizedBox(
-        width: 36,
-        height: 36,
-        child: Center(
-          child: Container(
-            width: 14,
-            height: 14,
-            decoration: BoxDecoration(
-              color: color,
-              borderRadius: BorderRadius.only(
-                topLeft: isStart ? const Radius.circular(7) : Radius.zero,
-                topRight: isStart ? Radius.zero : const Radius.circular(7),
-                bottomLeft: const Radius.circular(7),
-                bottomRight: const Radius.circular(7),
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.28),
-                  blurRadius: 4,
-                  offset: const Offset(0, 2),
+      onTap: () {},
+      onPanDown: onPanDown,
+      onPanStart: onPanStart,
+      onPanUpdate: onPanUpdate,
+      onPanEnd: onPanEnd,
+      onPanCancel: onPanCancel,
+      child: SizedBox.square(
+        dimension: layout.touchSize,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Positioned(
+              left: layout.visualLeftInTouch,
+              top: layout.visualTopInTouch,
+              width: layout.visualSize,
+              height: layout.visualSize,
+              child: AnimatedScale(
+                scale: isDragging ? 1.14 : 1.0,
+                duration: EchoMetrics.motionFast,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: color,
+                    border: Border.all(color: borderColor, width: 1.5),
+                    borderRadius: BorderRadius.only(
+                      topLeft: isStart ? radius : Radius.zero,
+                      topRight: isStart ? Radius.zero : radius,
+                      bottomLeft: radius,
+                      bottomRight: radius,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.28),
+                        blurRadius: 6,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  ),
                 ),
-              ],
+              ),
             ),
-          ),
+          ],
         ),
       ),
     );

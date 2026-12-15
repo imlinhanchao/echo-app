@@ -98,26 +98,93 @@ void main() {
         ).toString(),
         'https://opencode.ai/inference/anthropic/v1/messages',
       );
+      expect(
+        resolveAiEndpointUri(
+          'https://opencode.ai/inference/go',
+          AiApiProtocol.chatCompletions,
+        ).toString(),
+        'https://opencode.ai/inference/go/openai/v1/chat/completions',
+      );
+      expect(
+        resolveAiEndpointUri(
+          'https://opencode.ai/inference/go',
+          AiApiProtocol.responses,
+        ).toString(),
+        'https://opencode.ai/inference/go/openai/v1/responses',
+      );
+      expect(
+        resolveAiEndpointUri(
+          'https://opencode.ai/inference/go',
+          AiApiProtocol.anthropicMessages,
+        ).toString(),
+        'https://opencode.ai/inference/go/anthropic/v1/messages',
+      );
+      expect(
+        resolveAiEndpointUri(
+          'https://opencode.ai/zen/go/v1',
+          AiApiProtocol.chatCompletions,
+        ).toString(),
+        'https://opencode.ai/zen/go/v1/chat/completions',
+      );
+      expect(
+        resolveAiEndpointUri(
+          'https://api.x.ai/v1',
+          AiApiProtocol.chatCompletions,
+        ).toString(),
+        'https://api.x.ai/v1/chat/completions',
+      );
+      expect(isOpenCodeGoBaseUrl('https://opencode.ai/inference/go'), isTrue);
+      expect(isOpenCodeGoBaseUrl('https://opencode.ai/inference'), isFalse);
     });
 
-    test('内置 OpenCode Console 预设', () {
-      final preset = AiProviderPresets.byId('opencode');
-      expect(preset.baseUrl, 'https://opencode.ai/inference/openai/v1');
-      expect(preset.defaultModel, isNotEmpty);
-      expect(preset.protocol, AiApiProtocol.chatCompletions);
-      expect(preset.models, contains('deepseek-v4.1-flash'));
-
-      final responsesPreset = AiProviderPresets.byId('opencode_responses');
-      expect(responsesPreset.baseUrl, preset.baseUrl);
-      expect(responsesPreset.protocol, AiApiProtocol.responses);
-
-      final claudePreset = AiProviderPresets.byId('opencode_claude');
+    test('解析模型列表 API 地址', () {
       expect(
-        claudePreset.baseUrl,
-        'https://opencode.ai/inference/anthropic/v1',
+        resolveAiModelsUri('https://opencode.ai/inference/go').toString(),
+        'https://opencode.ai/inference/go/v1/models',
       );
-      expect(claudePreset.protocol, AiApiProtocol.anthropicMessages);
-      expect(claudePreset.models, contains('claude-sonnet-4-6'));
+      expect(
+        resolveAiModelsUri('https://opencode.ai/inference').toString(),
+        'https://opencode.ai/inference/v1/models',
+      );
+      expect(
+        resolveAiModelsUri('https://opencode.ai/inference/go/v1').toString(),
+        'https://opencode.ai/inference/go/v1/models',
+      );
+      expect(
+        resolveAiModelsUri('https://api.x.ai/v1').toString(),
+        'https://api.x.ai/v1/models',
+      );
+      expect(
+        resolveAiModelsUri('https://api.openai.com/v1').toString(),
+        'https://api.openai.com/v1/models',
+      );
+      expect(
+        resolveAiModelsUri(
+          'https://api.deepseek.com/v1/chat/completions',
+        ).toString(),
+        'https://api.deepseek.com/v1/models',
+      );
+    });
+
+    test('内置 OpenCode Go、OpenCode Zen 与 xAI 预设', () {
+      final zenPreset = AiProviderPresets.byId('opencode');
+      expect(zenPreset.label, 'OpenCode Zen');
+      expect(zenPreset.baseUrl, 'https://opencode.ai/inference');
+      expect(zenPreset.defaultModel, isNotEmpty);
+      expect(zenPreset.protocol, AiApiProtocol.chatCompletions);
+      expect(zenPreset.models, contains('deepseek-v4.1-flash'));
+
+      final goPreset = AiProviderPresets.byId('opencode_go');
+      expect(goPreset.baseUrl, 'https://opencode.ai/inference/go');
+      expect(goPreset.defaultModel, 'kimi-k3');
+      expect(goPreset.protocol, AiApiProtocol.chatCompletions);
+
+      final xaiPreset = AiProviderPresets.byId('xai');
+      expect(xaiPreset.label, 'xAI (Grok)');
+      expect(xaiPreset.baseUrl, 'https://api.x.ai/v1');
+      expect(xaiPreset.defaultModel, 'grok-4.7');
+      expect(xaiPreset.protocol, AiApiProtocol.chatCompletions);
+      expect(xaiPreset.models, contains('grok-4.7'));
     });
   });
 
@@ -219,16 +286,16 @@ void main() {
       const profileWithResponses = AiProviderProfile(
         id: 'ai_open_code',
         name: 'OpenCode',
-        baseUrl: 'https://opencode.ai/inference/openai/v1',
+        baseUrl: 'https://opencode.ai/inference',
         apiKey: 'sk-open',
         model: 'gpt-6.1-sol',
-        presetId: 'opencode_responses',
+        presetId: 'opencode',
         protocol: AiApiProtocol.responses,
       );
       final json = profileWithResponses.toJson();
       final restored = AiProviderProfile.fromJson(json);
       expect(restored.protocol, AiApiProtocol.responses);
-      expect(restored.presetId, 'opencode_responses');
+      expect(restored.presetId, 'opencode');
 
       final legacy = AiProviderProfile.fromJson(<String, dynamic>{
         'id': 'legacy',
@@ -409,11 +476,11 @@ void main() {
       final reply = await service.chat(
         provider: const AiProviderProfile(
           id: 'oc',
-          name: 'OpenCode',
-          baseUrl: 'https://opencode.ai/inference/openai/v1',
+          name: 'OpenCode Zen',
+          baseUrl: 'https://opencode.ai/inference',
           apiKey: 'sk-open',
           model: 'gpt-6.1-sol',
-          presetId: 'opencode_responses',
+          presetId: 'opencode',
           protocol: AiApiProtocol.responses,
         ),
         messages: const <AiChatMessage>[
@@ -458,11 +525,11 @@ void main() {
       final reply = await service.chat(
         provider: const AiProviderProfile(
           id: 'oc-claude',
-          name: 'OpenCode Claude',
-          baseUrl: 'https://opencode.ai/inference/anthropic/v1',
+          name: 'OpenCode Zen',
+          baseUrl: 'https://opencode.ai/inference',
           apiKey: 'sk-claude',
           model: 'claude-sonnet-4-6',
-          presetId: 'opencode_claude',
+          presetId: 'opencode',
           protocol: AiApiProtocol.anthropicMessages,
         ),
         messages: const <AiChatMessage>[
@@ -487,6 +554,122 @@ void main() {
       final messages = body['messages'] as List<dynamic>;
       expect((messages.single as Map<String, dynamic>)['role'], 'user');
       expect((messages.single as Map<String, dynamic>)['content'], '解释这个词。');
+    });
+
+    test('从 API 读取模型列表并按 id 解析排序', () async {
+      final adapter = _RecordingAdapter((options) async {
+        return _jsonResponse(<String, dynamic>{
+          'data': <dynamic>[
+            <String, dynamic>{'id': 'z-model'},
+            <String, dynamic>{'id': 'a-model'},
+            <String, dynamic>{'name': 'ignored'},
+            <String, dynamic>{'id': 'a-model'},
+          ],
+        });
+      });
+      final service = HttpAiChatService(
+        dio: Dio()..httpClientAdapter = adapter,
+      );
+      final models = await service.listModels(
+        const AiProviderProfile(
+          id: 'oc-go',
+          name: 'OpenCode Go',
+          baseUrl: 'https://opencode.ai/inference/go',
+          apiKey: 'sk-go',
+          model: 'kimi-k3',
+          presetId: 'opencode_go',
+        ),
+      );
+      expect(models, <String>['a-model', 'z-model']);
+      final request = adapter.requests.single;
+      expect(request.method, 'GET');
+      expect(
+        request.uri.toString(),
+        'https://opencode.ai/inference/go/v1/models',
+      );
+      expect(request.headers['Authorization'], 'Bearer sk-go');
+      expect(request.headers['x-opencode-session'], isNotNull);
+    });
+
+    test('OpenCode Go 使用正确端点并附带 session 与自定义 UA', () async {
+      final adapter = _RecordingAdapter((options) async {
+        return _jsonResponse(<String, dynamic>{
+          'choices': <dynamic>[
+            <String, dynamic>{
+              'message': <String, dynamic>{'content': 'Go 回答'},
+            },
+          ],
+        });
+      });
+      final service = HttpAiChatService(
+        dio: Dio()..httpClientAdapter = adapter,
+      );
+      const provider = AiProviderProfile(
+        id: 'oc-go',
+        name: 'OpenCode Go',
+        baseUrl: 'https://opencode.ai/inference/go',
+        apiKey: 'sk-go',
+        model: 'kimi-k3',
+        presetId: 'opencode_go',
+      );
+
+      final first = await service.chat(
+        provider: provider,
+        messages: const <AiChatMessage>[AiChatMessage.user('你好')],
+      );
+      final second = await service.chat(
+        provider: provider,
+        messages: const <AiChatMessage>[AiChatMessage.user('再见')],
+      );
+
+      expect(first, 'Go 回答');
+      expect(second, 'Go 回答');
+      final request = adapter.requests.first;
+      expect(
+        request.uri.toString(),
+        'https://opencode.ai/inference/go/openai/v1/chat/completions',
+      );
+      expect(request.headers['Authorization'], 'Bearer sk-go');
+      expect(request.headers['User-Agent'], contains('Echo'));
+      final session = request.headers['x-opencode-session'] as String?;
+      expect(session, isNotNull);
+      expect(session, isNotEmpty);
+      expect(adapter.requests[1].headers['x-opencode-session'], session);
+    });
+
+    test('OpenCode Go 未订阅时展示上游 403 说明', () async {
+      final adapter = _RecordingAdapter(
+        (options) async => _jsonResponse(<String, dynamic>{
+          'type': 'error',
+          'error': <String, dynamic>{
+            'type': 'EntitlementError',
+            'message': 'OpenCode Go subscription required.',
+          },
+        }, status: 403),
+      );
+      final service = HttpAiChatService(
+        dio: Dio()..httpClientAdapter = adapter,
+      );
+      await expectLater(
+        service.chat(
+          provider: const AiProviderProfile(
+            id: 'oc-go',
+            name: 'OpenCode Go',
+            baseUrl: 'https://opencode.ai/inference/go',
+            apiKey: 'sk-go',
+            model: 'kimi-k3',
+            presetId: 'opencode_go',
+          ),
+          messages: const <AiChatMessage>[AiChatMessage.user('你好')],
+        ),
+        throwsA(
+          isA<AiServiceException>().having(
+            (e) => e.message,
+            'message',
+            contains('OpenCode Go subscription required'),
+          ),
+        ),
+      );
     });
 
     test('401 与空回复返回可读错误', () async {

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -49,10 +50,77 @@ Uri resolveAiEndpointUri(String baseUrl, AiApiProtocol protocol) {
       );
     }
   }
+  final openCodeUri = _resolveOpenCodeGatewayUri(value, protocol);
+  if (openCodeUri != null) return openCodeUri;
   if (RegExp(r'/v\d+$').hasMatch(lower)) {
     return Uri.parse('$value/$endpoint');
   }
   return Uri.parse('$value/v1/$endpoint');
+}
+
+/// OpenCode 的网关根地址需要按 API 家族拼出 `/openai/v1/...` 或 `/anthropic/v1/...`。
+Uri? _resolveOpenCodeGatewayUri(String value, AiApiProtocol protocol) {
+  final uri = Uri.tryParse(value);
+  if (uri == null || uri.host != 'opencode.ai') return null;
+  // 用户已填到 /v1 的旧式地址交给通用逻辑，避免把 /zen/go/v1 拼成 /zen/go/openai/v1。
+  if (RegExp(r'/v\d+$').hasMatch(uri.path) || uri.path.contains('/v1/')) {
+    return null;
+  }
+  for (final root in const <String>['/inference/go', '/inference']) {
+    if (uri.path == root || uri.path.startsWith('$root/')) {
+      final family = switch (protocol) {
+        AiApiProtocol.chatCompletions => 'openai/v1/chat/completions',
+        AiApiProtocol.responses => 'openai/v1/responses',
+        AiApiProtocol.anthropicMessages => 'anthropic/v1/messages',
+      };
+      return Uri.parse('https://${uri.host}$root/$family');
+    }
+  }
+  return null;
+}
+
+/// 是否为 OpenCode Go（含旧版 /zen/go）网关地址。
+bool isOpenCodeGoBaseUrl(String raw) {
+  final uri = Uri.tryParse(normalizeAiBaseUrl(raw));
+  if (uri == null || uri.host != 'opencode.ai') return false;
+  return uri.path.startsWith('/inference/go') || uri.path.startsWith('/zen/go');
+}
+
+/// 解析供应商的模型列表地址（OpenAI 兼容 `/models`）。
+Uri resolveAiModelsUri(String baseUrl) {
+  final value = normalizeAiBaseUrl(baseUrl);
+  if (value.isEmpty) {
+    throw const AiServiceException('请先填写 AI 服务地址');
+  }
+  final uri = Uri.tryParse(value);
+  if (uri != null && uri.host == 'opencode.ai') {
+    final path = uri.path;
+    if (path == '/inference/go' || path.startsWith('/inference/go/')) {
+      return Uri.parse('https://opencode.ai/inference/go/v1/models');
+    }
+    if (path == '/inference' || path.startsWith('/inference/')) {
+      return Uri.parse('https://opencode.ai/inference/v1/models');
+    }
+    if (path.startsWith('/zen/go')) {
+      return Uri.parse('https://opencode.ai/zen/go/v1/models');
+    }
+    if (path.startsWith('/zen')) {
+      return Uri.parse('https://opencode.ai/zen/v1/models');
+    }
+  }
+  var base = value;
+  for (final suffix in const <String>[
+    '/chat/completions',
+    '/responses',
+    '/messages',
+  ]) {
+    if (base.toLowerCase().endsWith(suffix)) {
+      base = base.substring(0, base.length - suffix.length);
+      break;
+    }
+  }
+  if (RegExp(r'/v\d+$').hasMatch(base)) return Uri.parse('$base/models');
+  return Uri.parse('$base/v1/models');
 }
 
 /// 兼容旧调用：解析 Chat Completions 端点。
@@ -69,6 +137,10 @@ abstract class AiChatService {
     CancelToken? cancelToken,
   });
 
+  Future<List<String>> listModels(AiProviderProfile provider) async {
+    throw const AiServiceException('当前供应商不支持从 API 读取模型列表');
+  }
+
   Future<String> testConnection(AiProviderProfile provider);
 }
 
@@ -84,6 +156,7 @@ class HttpAiChatService implements AiChatService {
   final Dio _dio;
   final Duration _connectTimeout;
   final Duration _receiveTimeout;
+  final Map<String, String> _openCodeSessionIds = <String, String>{};
 
   @override
   Future<String> chat({
@@ -105,17 +178,8 @@ class HttpAiChatService implements AiChatService {
     final headers = <String, String>{
       'Content-Type': 'application/json',
       'Accept': 'application/json',
+      ..._authHeaders(provider),
     };
-    final key = provider.apiKey.trim();
-    if (key.isNotEmpty) {
-      headers['Authorization'] = 'Bearer $key';
-      if (protocol == AiApiProtocol.anthropicMessages) {
-        headers['x-api-key'] = key;
-      }
-    }
-    if (protocol == AiApiProtocol.anthropicMessages) {
-      headers['anthropic-version'] = '2023-06-01';
-    }
     final body = switch (protocol) {
       AiApiProtocol.responses => _buildResponsesBody(
         model: model,
@@ -166,6 +230,93 @@ class HttpAiChatService implements AiChatService {
     } catch (e) {
       throw AiServiceException('AI 请求失败：$e', cause: e);
     }
+  }
+
+  Map<String, String> _authHeaders(AiProviderProfile provider) {
+    final headers = <String, String>{};
+    final key = provider.apiKey.trim();
+    if (key.isNotEmpty) {
+      headers['Authorization'] = 'Bearer $key';
+      if (provider.protocol == AiApiProtocol.anthropicMessages) {
+        headers['x-api-key'] = key;
+      }
+    }
+    if (provider.protocol == AiApiProtocol.anthropicMessages) {
+      headers['anthropic-version'] = '2023-06-01';
+    }
+    if (isOpenCodeGoBaseUrl(provider.baseUrl)) {
+      headers['User-Agent'] = 'Echo-Reader/1.0';
+      headers['x-opencode-session'] = _openCodeSessionId(provider);
+    }
+    return headers;
+  }
+
+  @override
+  Future<List<String>> listModels(AiProviderProfile provider) async {
+    final uri = resolveAiModelsUri(provider.baseUrl);
+    final headers = <String, String>{
+      'Accept': 'application/json',
+      ..._authHeaders(provider),
+    };
+    try {
+      final response = await _dio.getUri<dynamic>(
+        uri,
+        options: Options(
+          headers: headers,
+          responseType: ResponseType.json,
+          sendTimeout: _connectTimeout,
+          receiveTimeout: _receiveTimeout,
+        ),
+      );
+      return _parseModelIds(response.data);
+    } on DioException catch (e) {
+      if (CancelToken.isCancel(e)) rethrow;
+      throw AiServiceException(
+        _describeDioError(e),
+        statusCode: e.response?.statusCode,
+        cause: e,
+      );
+    } on AiServiceException {
+      rethrow;
+    } catch (e) {
+      throw AiServiceException('读取模型列表失败：$e', cause: e);
+    }
+  }
+
+  List<String> _parseModelIds(dynamic raw) {
+    final decoded = _decodeIfString(raw);
+    dynamic list;
+    if (decoded is Map) {
+      list = decoded['data'] ?? decoded['models'];
+    } else {
+      list = decoded;
+    }
+    final ids = <String>{};
+    void collect(dynamic items) {
+      if (items is! List) return;
+      for (final item in items) {
+        if (item is String) {
+          final id = item.trim();
+          if (id.isNotEmpty) ids.add(id);
+        } else if (item is Map) {
+          final id = item['id'] ?? item['model'];
+          if (id is String && id.trim().isNotEmpty) ids.add(id.trim());
+        }
+      }
+    }
+
+    collect(list);
+    final sorted = ids.toList()..sort();
+    return sorted;
+  }
+
+  String _openCodeSessionId(AiProviderProfile provider) {
+    final key = '${provider.id}|${provider.model}|${provider.baseUrl}';
+    return _openCodeSessionIds.putIfAbsent(key, () {
+      final random = math.Random().nextInt(1 << 30).toRadixString(36);
+      final now = DateTime.now().microsecondsSinceEpoch.toRadixString(36);
+      return 'echo_${now}_$random';
+    });
   }
 
   @override
@@ -423,9 +574,13 @@ class HttpAiChatService implements AiChatService {
       case 400:
         return upstream ?? '请求参数有误（400），请检查模型名称与接口地址';
       case 401:
-        return 'API Key 无效或已过期（401），请重新填写';
+        return upstream == null
+            ? 'API Key 无效或已过期（401），请重新填写'
+            : 'API Key 无效或已过期（401）：$upstream';
       case 403:
-        return upstream ?? '没有访问该模型的权限（403）';
+        return upstream == null
+            ? '没有访问该模型的权限（403）'
+            : '没有访问该模型的权限（403）：$upstream';
       case 404:
         return '接口地址或模型不存在（404），请检查 Base URL 与模型名';
       case 408:

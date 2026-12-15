@@ -17,6 +17,8 @@ import 'package:echo/features/auth/auth_controller.dart';
 import 'package:echo/features/library/book_detail_page.dart';
 import 'package:echo/features/reader/reader_annotation_sheets.dart';
 import 'package:echo/features/reader/reader_page.dart';
+import 'package:echo/features/reader/reader_selection_geometry.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -610,5 +612,427 @@ void main() {
       );
       expect(rightOffset.dx + childSize.width, closeTo(348.0, 0.01));
     });
+  });
+
+  group('reader_selection_geometry', () {
+    test('normalizeSelectionBoxes filters degenerate boxes and falls back safely', () {
+      const zeroWidth = TextBox.fromLTRBD(10, 20, 10, 42, TextDirection.ltr);
+      const zeroHeight = TextBox.fromLTRBD(10, 20, 30, 20, TextDirection.ltr);
+      const valid = TextBox.fromLTRBD(10, 20, 40, 42, TextDirection.ltr);
+
+      final filtered = normalizeSelectionBoxes([zeroWidth, valid, zeroHeight]);
+      expect(filtered, hasLength(1));
+      expect(filtered.single.left, 10);
+      expect(filtered.single.right, 40);
+
+      final fallback = normalizeSelectionBoxes([zeroWidth, zeroHeight]);
+      expect(fallback, hasLength(2));
+    });
+
+    test('computeSelectionHandleLayout avoids single-char touch overlap and clamps edges', () {
+      const overlaySize = Size(360, 720);
+      final start = computeSelectionHandleLayout(
+        anchor: const Offset(100, 200),
+        isStart: true,
+        overlaySize: overlaySize,
+      );
+      final end = computeSelectionHandleLayout(
+        anchor: const Offset(118, 200),
+        isStart: false,
+        overlaySize: overlaySize,
+      );
+
+      final startRect = Rect.fromLTWH(
+        start.touchLeft,
+        start.touchTop,
+        start.touchSize,
+        start.touchSize,
+      );
+      final endRect = Rect.fromLTWH(
+        end.touchLeft,
+        end.touchTop,
+        end.touchSize,
+        end.touchSize,
+      );
+      expect(startRect.overlaps(endRect), isFalse);
+      // Visual teardrop tips align cleanly at the boundaries.
+      expect(
+        start.touchLeft + start.visualLeftInTouch + start.visualSize,
+        closeTo(100, 0.01),
+      );
+      expect(
+        end.touchLeft + end.visualLeftInTouch,
+        closeTo(118, 0.01),
+      );
+
+      // Left, right, and bottom edge clamping.
+      final leftEdge = computeSelectionHandleLayout(
+        anchor: const Offset(4, 712),
+        isStart: true,
+        overlaySize: overlaySize,
+      );
+      expect(leftEdge.touchLeft, greaterThanOrEqualTo(0));
+      expect(leftEdge.touchTop + leftEdge.touchSize, lessThanOrEqualTo(720));
+      expect(
+        leftEdge.touchLeft + leftEdge.visualLeftInTouch,
+        greaterThanOrEqualTo(2),
+      );
+      expect(
+        leftEdge.touchTop + leftEdge.visualTopInTouch + leftEdge.visualSize,
+        lessThanOrEqualTo(718),
+      );
+
+      final rightEdge = computeSelectionHandleLayout(
+        anchor: const Offset(356, 200),
+        isStart: false,
+        overlaySize: overlaySize,
+      );
+      expect(rightEdge.touchLeft + rightEdge.touchSize, lessThanOrEqualTo(360));
+      expect(
+        rightEdge.touchLeft + rightEdge.visualLeftInTouch + rightEdge.visualSize,
+        lessThanOrEqualTo(358),
+      );
+    });
+
+    test('computeDraggedSelectionRange handles expand, shrink, cross-over, equal anchor, and newlines', () {
+      const text = '第一行文字\n第二行测试内容';
+
+      // Drag end forward & shrink backward.
+      final forward = computeDraggedSelectionRange(
+        anchor: 1,
+        currentOffset: 4,
+        textLength: text.length,
+        preferForwardOnEqual: true,
+        text: text,
+      )!;
+      expect((forward.start, forward.end, forward.movingIsStart), (1, 4, false));
+
+      // Drag end across anchor to the left -> flips smoothly.
+      final crossedLeft = computeDraggedSelectionRange(
+        anchor: 8,
+        currentOffset: 2,
+        textLength: text.length,
+        preferForwardOnEqual: true,
+        text: text,
+      )!;
+      expect(
+        (crossedLeft.start, crossedLeft.end, crossedLeft.movingIsStart),
+        (2, 8, true),
+      );
+
+      // Drag start across anchor to the right -> flips smoothly.
+      final crossedRight = computeDraggedSelectionRange(
+        anchor: 3,
+        currentOffset: 9,
+        textLength: text.length,
+        preferForwardOnEqual: false,
+        text: text,
+      )!;
+      expect(
+        (crossedRight.start, crossedRight.end, crossedRight.movingIsStart),
+        (3, 9, false),
+      );
+
+      // Equal offset never collapses to empty.
+      final equalForward = computeDraggedSelectionRange(
+        anchor: 3,
+        currentOffset: 3,
+        textLength: text.length,
+        preferForwardOnEqual: true,
+        text: text,
+      )!;
+      expect(equalForward.end - equalForward.start, 1);
+      expect(equalForward.start, 3);
+
+      final equalBackward = computeDraggedSelectionRange(
+        anchor: 3,
+        currentOffset: 3,
+        textLength: text.length,
+        preferForwardOnEqual: false,
+        text: text,
+      )!;
+      expect(equalBackward.end - equalBackward.start, 1);
+      expect(equalBackward.end, 3);
+
+      // Leading/trailing newline stripped when multi-char.
+      final trimmed = computeDraggedSelectionRange(
+        anchor: 5,
+        currentOffset: 9,
+        textLength: text.length,
+        preferForwardOnEqual: true,
+        text: text,
+      )!;
+      expect(text.substring(trimmed.start, trimmed.end), '第二行');
+    });
+
+    test('computeLongPressSweepRange includes hit character in both directions', () {
+      const text = '乱哄哄的教室里\n认真诵读';
+      final rightSweep = computeLongPressSweepRange(
+        hitOffset: 2,
+        currentOffset: 5,
+        textLength: text.length,
+        text: text,
+      )!;
+      expect((rightSweep.start, rightSweep.end, rightSweep.movingIsStart), (2, 5, false));
+
+      final leftSweep = computeLongPressSweepRange(
+        hitOffset: 4,
+        currentOffset: 1,
+        textLength: text.length,
+        text: text,
+      )!;
+      expect((leftSweep.start, leftSweep.end, leftSweep.movingIsStart), (1, 5, true));
+    });
+
+    test('computeMagnifierRect floats above middle text, flips below near top, and clamps horizontally', () {
+      const overlaySize = Size(360, 720);
+      final midRect = computeMagnifierRect(
+        overlaySize: overlaySize,
+        focalPoint: const Offset(180, 320),
+        fingerPoint: const Offset(180, 345),
+        safeTop: 44,
+        safeBottom: 24,
+      );
+      expect(midRect.bottom, lessThan(320));
+      expect(midRect.top, greaterThanOrEqualTo(48));
+
+      final topRect = computeMagnifierRect(
+        overlaySize: overlaySize,
+        focalPoint: const Offset(18, 70),
+        fingerPoint: const Offset(18, 95),
+        safeTop: 44,
+        safeBottom: 24,
+      );
+      expect(topRect.top, greaterThan(95));
+      expect(topRect.left, closeTo(12, 0.01));
+
+      final rightRect = computeMagnifierRect(
+        overlaySize: overlaySize,
+        focalPoint: const Offset(352, 320),
+        fingerPoint: const Offset(352, 345),
+        safeTop: 44,
+        safeBottom: 24,
+      );
+      expect(rightRect.right, closeTo(348, 0.01));
+    });
+  });
+
+  group('Reader selection handle & sweep interactions', () {
+    testWidgets(
+      'handle horizontal drag adjusts selection accurately without jumping lines and toggles magnifier',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(360, 720);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+        ChapterPaginationCache.instance.clear();
+
+        final api = await makeApi();
+        final readingStore = MemoryReadingStore();
+        final annotationStore = MemoryReadingAnnotationStore();
+
+        await tester.pumpWidget(
+          buildReaderApp(
+            api: api,
+            readingStore: readingStore,
+            annotationStore: annotationStore,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final textRect = tester.getRect(
+          find.byKey(const Key('reader_page_text_0')),
+        );
+        await tester.longPressAt(Offset(textRect.left + 140, textRect.top + 18));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('reader_selection_toolbar')), findsOneWidget);
+        final endHandle = find.byKey(const Key('reader_selection_handle_end'));
+        expect(endHandle, findsOneWidget);
+
+        final dragGesture = await tester.startGesture(tester.getCenter(endHandle));
+        await tester.pump();
+        await dragGesture.moveBy(const Offset(-25, 0));
+        await tester.pump();
+        await dragGesture.moveBy(const Offset(-35, 0));
+        await tester.pump(const Duration(milliseconds: 200));
+
+        // During handle drag: toolbar hides and magnifier is visible.
+        expect(find.byKey(const Key('reader_selection_toolbar')), findsNothing);
+        expect(find.byKey(const Key('reader_selection_magnifier')), findsOneWidget);
+
+        await dragGesture.up();
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('reader_selection_magnifier')), findsNothing);
+        expect(find.byKey(const Key('reader_selection_toolbar')), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('selection_action_highlight')));
+        await tester.pumpAndSettle();
+
+        final saved = await annotationStore.listForBook(_stubBookHash);
+        expect(saved, hasLength(1));
+        final quote = saved.single.quote;
+        expect(quote, isNotEmpty);
+        // Must remain on first paragraph without jumping into paragraph 2.
+        expect(quote, isNot(contains('第1章第2段')));
+        expect(quote, isNot(contains('\n')));
+        // Should be shorter than the full clause before shrinking.
+        expect(quote.length, lessThan('乱哄哄的教室里惟有一个认真诵读课文的女生'.length));
+      },
+    );
+
+    testWidgets(
+      'start handle crossing past selection end flips smoothly without collapsing selection',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(360, 720);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+        ChapterPaginationCache.instance.clear();
+
+        final api = await makeApi();
+        final readingStore = MemoryReadingStore();
+        final annotationStore = MemoryReadingAnnotationStore();
+
+        await tester.pumpWidget(
+          buildReaderApp(
+            api: api,
+            readingStore: readingStore,
+            annotationStore: annotationStore,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final textRect = tester.getRect(
+          find.byKey(const Key('reader_page_text_0')),
+        );
+        await tester.longPressAt(Offset(textRect.left + 48, textRect.top + 18));
+        await tester.pumpAndSettle();
+
+        final startHandle = find.byKey(const Key('reader_selection_handle_start'));
+        final endHandle = find.byKey(const Key('reader_selection_handle_end'));
+        final startCenter = tester.getCenter(startHandle);
+        final endCenter = tester.getCenter(endHandle);
+        final crossDelta = (endCenter.dx - startCenter.dx).abs() + 80.0;
+
+        final gesture = await tester.startGesture(startCenter);
+        await tester.pump();
+        await gesture.moveBy(Offset(crossDelta / 2, 0));
+        await tester.pump();
+        await gesture.moveBy(Offset(crossDelta / 2, 0));
+        await tester.pump(const Duration(milliseconds: 200));
+
+        expect(find.byKey(const Key('reader_selection_magnifier')), findsOneWidget);
+        await gesture.up();
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('reader_selection_toolbar')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('selection_action_highlight')));
+        await tester.pumpAndSettle();
+
+        final saved = await annotationStore.listForBook(_stubBookHash);
+        expect(saved, hasLength(1));
+        expect(saved.single.quote, isNotEmpty);
+      },
+    );
+
+    testWidgets(
+      'tapping a selection handle preserves selection and toolbar',
+      (WidgetTester tester) async {
+        ChapterPaginationCache.instance.clear();
+        final api = await makeApi();
+        final readingStore = MemoryReadingStore();
+        final annotationStore = MemoryReadingAnnotationStore();
+
+        await tester.pumpWidget(
+          buildReaderApp(
+            api: api,
+            readingStore: readingStore,
+            annotationStore: annotationStore,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final textRect = tester.getRect(
+          find.byKey(const Key('reader_page_text_0')),
+        );
+        await tester.longPressAt(Offset(textRect.left + 80, textRect.top + 18));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('reader_selection_toolbar')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('reader_selection_handle_start')));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('reader_selection_toolbar')), findsOneWidget);
+        expect(find.byKey(const Key('reader_selection_handle_start')), findsOneWidget);
+        expect(find.byKey(const Key('reader_selection_handle_end')), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'long press respects move dead-zone and sweeps accurately from hit character',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(360, 720);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+        ChapterPaginationCache.instance.clear();
+
+        final api = await makeApi();
+        final readingStore = MemoryReadingStore();
+        final annotationStore = MemoryReadingAnnotationStore();
+
+        await tester.pumpWidget(
+          buildReaderApp(
+            api: api,
+            readingStore: readingStore,
+            annotationStore: annotationStore,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final textRect = tester.getRect(
+          find.byKey(const Key('reader_page_text_0')),
+        );
+        final hit = Offset(textRect.left + 180, textRect.top + 18);
+
+        // 1. Small jitter (< 10dp) keeps the full smart initial clause selection.
+        final jitterGesture = await tester.startGesture(hit);
+        await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+        await jitterGesture.moveBy(const Offset(4, 0));
+        await tester.pump();
+        expect(find.byKey(const Key('reader_selection_magnifier')), findsNothing);
+        await jitterGesture.up();
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('selection_action_highlight')));
+        await tester.pumpAndSettle();
+
+        var saved = await annotationStore.listForBook(_stubBookHash);
+        expect(saved, hasLength(1));
+        expect(saved.single.quote, '乱哄哄的教室里惟有一个认真诵读课文的女生');
+
+        // 2. Large sweep (> 10dp) sweeps from the pressed character instead of clause start.
+        final sweepHit = Offset(textRect.left + 165, textRect.top + 42);
+        final sweepGesture = await tester.startGesture(sweepHit);
+        await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+        await sweepGesture.moveBy(const Offset(60, 0));
+        await tester.pump(const Duration(milliseconds: 200));
+
+        expect(find.byKey(const Key('reader_selection_magnifier')), findsOneWidget);
+        expect(find.byKey(const Key('reader_selection_toolbar')), findsNothing);
+
+        await sweepGesture.up();
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('reader_selection_toolbar')), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('selection_action_highlight')));
+        await tester.pumpAndSettle();
+
+        saved = await annotationStore.listForBook(_stubBookHash);
+        expect(saved, hasLength(2));
+        final sweptQuote = saved.last.quote;
+        expect(sweptQuote, isNotEmpty);
+        expect(sweptQuote.startsWith('乱哄哄'), isFalse);
+      },
+    );
   });
 }

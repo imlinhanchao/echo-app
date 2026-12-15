@@ -252,7 +252,7 @@ class _HeaderCard extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           Text(
-            '在阅读器长按选中文字，点击「释义」获得语境中的词义解释，或点击「问 AI」带着这段原文继续追问。支持 DeepSeek、Kimi、智谱、通义千问、OpenCode Console、OpenAI 及任意 OpenAI 兼容服务；OpenCode 的 GPT/Grok 模型请选择 Responses 协议，Claude 模型请选择 Anthropic Messages 协议。',
+            '在阅读器长按选中文字，点击「释义」获得语境中的词义解释，或点击「问 AI」带着这段原文继续追问。支持 DeepSeek、Kimi、智谱、通义千问、OpenCode Go（订阅）、OpenCode Zen（按量）、xAI (Grok)、OpenAI 及任意 OpenAI 兼容服务。OpenCode Go 与 Zen 共用同一把 OpenCode API Key，但 Base URL 和额度不同。',
             style: textTheme.bodySmall?.copyWith(
               color: tokens.textSecondary,
               height: 1.55,
@@ -290,7 +290,7 @@ class _EmptyProvidersCard extends StatelessWidget {
           ),
           const SizedBox(height: 5),
           Text(
-            '添加 DeepSeek、OpenCode、Kimi 等服务后，就能在阅读器里划词释义或提问。',
+            '添加 DeepSeek、OpenCode Go、xAI (Grok)、Kimi 等服务后，就能在阅读器里划词释义或提问。',
             textAlign: TextAlign.center,
             style: textTheme.bodySmall?.copyWith(color: tokens.textSecondary),
           ),
@@ -552,6 +552,10 @@ class _AiProviderEditorSheetState
   bool _testing = false;
   String? _message;
   bool _messageOk = false;
+  List<String> _apiModels = const <String>[];
+  bool _loadingModels = false;
+  String? _modelsMessage;
+  bool _modelsMessageOk = false;
 
   @override
   void initState() {
@@ -568,6 +572,11 @@ class _AiProviderEditorSheetState
       text: existing?.model ?? preset.defaultModel,
     );
     _apiKeyCtrl = TextEditingController(text: existing?.apiKey ?? '');
+    if (existing != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _fetchModels();
+      });
+    }
   }
 
   @override
@@ -589,14 +598,73 @@ class _AiProviderEditorSheetState
       _modelCtrl.text = preset.defaultModel;
       _protocol = preset.protocol;
       _message = null;
+      _apiModels = const <String>[];
+      _modelsMessage = null;
+      _modelsMessageOk = false;
     });
   }
 
+  Future<void> _fetchModels() async {
+    if (_loadingModels) return;
+    final draft = _draft();
+    final urlError = validateAiBaseUrl(draft.baseUrl);
+    if (urlError != null) {
+      setState(() {
+        _modelsMessageOk = false;
+        _modelsMessage = urlError;
+      });
+      return;
+    }
+    setState(() {
+      _loadingModels = true;
+      _modelsMessage = null;
+    });
+    try {
+      final models = await ref.read(aiChatServiceProvider).listModels(draft);
+      if (!mounted) return;
+      setState(() {
+        _loadingModels = false;
+        _apiModels = models;
+        if (models.isEmpty) {
+          _modelsMessageOk = false;
+          _modelsMessage = 'API 未返回模型列表';
+        } else {
+          _modelsMessageOk = true;
+          _modelsMessage = '已从 API 读取 ${models.length} 个模型';
+          if (_modelCtrl.text.trim().isEmpty) {
+            _modelCtrl.text = models.first;
+          }
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loadingModels = false;
+        _modelsMessageOk = false;
+        _modelsMessage = e is AiServiceException ? e.message : '读取模型列表失败：$e';
+      });
+    }
+  }
+
+  List<String> _modelOptions() {
+    final ids = <String>{};
+    if (_apiModels.isNotEmpty) {
+      ids.addAll(_apiModels);
+    } else {
+      ids.addAll(_preset.models);
+    }
+    final current = _modelCtrl.text.trim();
+    if (current.isNotEmpty) ids.add(current);
+    final list = ids.toList()..sort();
+    return list;
+  }
+
   AiProviderProfile _draft() {
+    final rawBaseUrl = _baseUrlCtrl.text.trim();
     return AiProviderProfile(
       id: widget.existing?.id ?? generateAiProviderId(),
       name: _nameCtrl.text.trim(),
-      baseUrl: normalizeAiBaseUrl(_baseUrlCtrl.text),
+      baseUrl: normalizeAiBaseUrl(rawBaseUrl),
       model: _modelCtrl.text.trim(),
       apiKey: _apiKeyCtrl.text.trim(),
       presetId: _presetId,
@@ -761,10 +829,14 @@ class _AiProviderEditorSheetState
                   keyboardType: TextInputType.url,
                   autocorrect: false,
                   textInputAction: TextInputAction.next,
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     labelText: 'Base URL',
                     hintText: 'https://api.deepseek.com/v1',
-                    helperText: '填到 /v1 即可，也可直接填写完整 /chat/completions 地址',
+                    helperText: _presetId == 'opencode_go'
+                        ? 'OpenCode Go 订阅专用地址；与 Zen 的地址和额度相互独立'
+                        : (_presetId == 'opencode'
+                              ? 'OpenCode Zen / Console 按量付费地址；协议可切换 Chat / Responses / Anthropic'
+                              : '填到 /v1 即可，也可直接填写完整 /chat/completions 地址'),
                     contentPadding: fieldPadding,
                   ),
                 ),
@@ -798,35 +870,87 @@ class _AiProviderEditorSheetState
                   ),
                 ),
                 const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: InputDecorator(
+                        decoration: InputDecoration(
+                          labelText: '从列表选择模型',
+                          contentPadding: fieldPadding,
+                        ),
+                        child: DropdownButtonHideUnderline(
+                          child: DropdownButton<String>(
+                            key: const Key('ai_provider_model_dropdown'),
+                            value:
+                                _modelOptions().contains(_modelCtrl.text.trim())
+                                ? _modelCtrl.text.trim()
+                                : null,
+                            hint: Text(_loadingModels ? '正在读取模型列表…' : '选择模型'),
+                            isExpanded: true,
+                            isDense: true,
+                            items: [
+                              for (final model in _modelOptions())
+                                DropdownMenuItem<String>(
+                                  value: model,
+                                  child: Text(
+                                    model,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                            ],
+                            onChanged: (value) {
+                              if (value == null) return;
+                              setState(() => _modelCtrl.text = value);
+                            },
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    IconButton(
+                      key: const Key('ai_provider_fetch_models_button'),
+                      tooltip: '从 API 读取模型列表',
+                      onPressed: _loadingModels ? null : _fetchModels,
+                      icon: _loadingModels
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.refresh_rounded, size: 20),
+                    ),
+                  ],
+                ),
+                if (_modelsMessage != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    _modelsMessage!,
+                    style: textTheme.labelSmall?.copyWith(
+                      color: _modelsMessageOk
+                          ? tokens.textSecondary
+                          : tokens.error,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 12),
                 TextField(
                   key: const Key('ai_provider_model_input'),
                   controller: _modelCtrl,
                   autocorrect: false,
                   textInputAction: TextInputAction.next,
-                  decoration: const InputDecoration(
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
                     labelText: '模型名称',
-                    hintText: '例如：deepseek-chat',
+                    hintText: _presetId == 'opencode_go'
+                        ? '例如：kimi-k3'
+                        : '例如：deepseek-chat',
+                    helperText: _presetId == 'opencode_go'
+                        ? 'Go 直接填模型 ID，不要加 opencode-go/ 前缀'
+                        : '可从上方 API 列表选择，也可手动输入',
                     contentPadding: fieldPadding,
                   ),
                 ),
-                if (_preset.models.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 2,
-                    children: [
-                      for (final model in _preset.models)
-                        ActionChip(
-                          key: Key('ai_provider_model_chip_$model'),
-                          label: Text(model),
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () => setState(() {
-                            _modelCtrl.text = model;
-                          }),
-                        ),
-                    ],
-                  ),
-                ],
                 const SizedBox(height: 12),
                 TextField(
                   key: const Key('ai_provider_api_key_input'),

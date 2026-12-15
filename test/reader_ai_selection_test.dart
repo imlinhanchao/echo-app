@@ -82,6 +82,9 @@ class _RecordingAiChatService implements AiChatService {
 
   @override
   Future<String> testConnection(AiProviderProfile provider) async => '连接成功';
+
+  @override
+  Future<List<String>> listModels(AiProviderProfile provider) async => const [];
 }
 
 void main() {

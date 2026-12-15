@@ -2,8 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
-/// AI 对话协议。OpenAI 兼容服务通常用 Chat Completions；OpenCode Console 的
-/// GPT/Grok 系列使用 Responses，两者都由同一个 OpenAI 风格网关提供。
+/// AI 对话协议：OpenAI 兼容、OpenAI Responses 与 Anthropic Messages。
 enum AiApiProtocol {
   chatCompletions,
   responses,
@@ -17,9 +16,8 @@ enum AiApiProtocol {
 
   String get description => switch (this) {
     AiApiProtocol.chatCompletions => '标准 OpenAI 兼容 /chat/completions，适用于大多数供应商',
-    AiApiProtocol.responses => 'OpenAI /responses 协议，适用于 OpenCode GPT/Grok 等模型',
-    AiApiProtocol.anthropicMessages =>
-      'Anthropic /messages 协议，适用于 OpenCode Claude 等模型',
+    AiApiProtocol.responses => 'OpenAI /responses 协议，适用于部分 GPT / Grok 等模型',
+    AiApiProtocol.anthropicMessages => 'Anthropic /messages 协议，适用于 Claude 等模型',
   };
 
   static AiApiProtocol fromId(String? raw) {
@@ -120,54 +118,61 @@ abstract final class AiProviderPresets {
     ],
   );
 
+  static const opencodeGo = AiProviderPreset(
+    id: 'opencode_go',
+    label: 'OpenCode Go',
+    description:
+        'OpenCode Go / Go Plus 订阅专用 API（与 Zen 按量付费分开，使用同一把 OpenCode API Key）',
+    baseUrl: 'https://opencode.ai/inference/go',
+    defaultModel: 'kimi-k3',
+    models: <String>[
+      'kimi-k3',
+      'deepseek-v4.1-flash',
+      'deepseek-v4-pro',
+      'glm-5.3',
+      'qwen3.8-max',
+      'minimax-m3',
+      'grok-4.7',
+      'gpt-5.6-luna',
+      'claude-haiku-5-5',
+      'gemini-4-argon',
+    ],
+  );
+
   static const opencode = AiProviderPreset(
     id: 'opencode',
-    label: 'OpenCode Console',
+    label: 'OpenCode Zen',
     description:
-        'OpenCode 官方模型网关（Chat Completions 系列：DeepSeek / Kimi / GLM / MiniMax）',
-    baseUrl: 'https://opencode.ai/inference/openai/v1',
+        'OpenCode Zen / Console 按量付费 API（与 Go 订阅分开，使用同一把 OpenCode API Key）',
+    baseUrl: 'https://opencode.ai/inference',
     defaultModel: 'deepseek-v4.1-flash',
     models: <String>[
       'deepseek-v4.1-flash',
-      'deepseek-v4.1-flash-free',
-      'kimi-k2.6',
-      'glm-5.3-flash',
-      'minimax-m3',
-      'big-pickle',
-    ],
-  );
-
-  static const opencodeResponses = AiProviderPreset(
-    id: 'opencode_responses',
-    label: 'OpenCode Console · GPT/Grok',
-    description: 'OpenCode 网关的 Responses 协议系列（GPT / Grok / Muse 等）',
-    baseUrl: 'https://opencode.ai/inference/openai/v1',
-    defaultModel: 'gpt-6.1-sol',
-    models: <String>[
+      'kimi-k3',
+      'glm-5.3',
+      'qwen3.8-max',
       'gpt-6.1-sol',
-      'gpt-6-luna',
-      'gpt-5.5',
+      'claude-sonnet-5',
+      'claude-opus-5',
       'grok-4.7',
-      'muse-spark-1.3',
+      'minimax-m3',
+      'gemini-4-argon',
     ],
-    protocol: AiApiProtocol.responses,
   );
 
-  static const opencodeClaude = AiProviderPreset(
-    id: 'opencode_claude',
-    label: 'OpenCode Console · Claude',
-    description:
-        'OpenCode 网关的 Anthropic Messages 系列（Claude Fable / Opus / Sonnet / Haiku）',
-    baseUrl: 'https://opencode.ai/inference/anthropic/v1',
-    defaultModel: 'claude-sonnet-4-6',
+  static const xai = AiProviderPreset(
+    id: 'xai',
+    label: 'xAI (Grok)',
+    description: 'xAI 官方 Grok API',
+    baseUrl: 'https://api.x.ai/v1',
+    defaultModel: 'grok-4.7',
     models: <String>[
-      'claude-sonnet-4-6',
-      'claude-sonnet-5',
-      'claude-opus-4-8',
-      'claude-opus-5',
-      'claude-haiku-4-5',
+      'grok-4.7',
+      'grok-4.6',
+      'grok-4.5',
+      'grok-4.3',
+      'grok-code-fast-1',
     ],
-    protocol: AiApiProtocol.anthropicMessages,
   );
 
   static const openai = AiProviderPreset(
@@ -195,9 +200,9 @@ abstract final class AiProviderPresets {
     zhipu,
     dashscope,
     siliconflow,
+    opencodeGo,
     opencode,
-    opencodeResponses,
-    opencodeClaude,
+    xai,
     openai,
     ollama,
     custom,

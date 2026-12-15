@@ -14,6 +14,8 @@ import 'tokens_fixtures.dart';
 class _FakeAiChatService implements AiChatService {
   int testCalls = 0;
   int chatCalls = 0;
+  int listCalls = 0;
+  List<String> modelIds = const <String>['deepseek-chat', 'deepseek-reasoner'];
 
   @override
   Future<String> chat({
@@ -31,6 +33,12 @@ class _FakeAiChatService implements AiChatService {
   Future<String> testConnection(AiProviderProfile provider) async {
     testCalls++;
     return '连接成功';
+  }
+
+  @override
+  Future<List<String>> listModels(AiProviderProfile provider) async {
+    listCalls++;
+    return modelIds;
   }
 }
 
@@ -97,6 +105,50 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(store.value.profiles, hasLength(1));
+    expect(store.value.profiles.first.model, 'deepseek-reasoner');
+  });
+
+  testWidgets('从 API 读取模型列表并通过下拉框选择', (tester) async {
+    final store = MemoryAiProviderStore(
+      const AiProviderConfigData(
+        profiles: <AiProviderProfile>[profile],
+        activeId: 'ai_demo',
+      ),
+    );
+    final fake = _FakeAiChatService()
+      ..modelIds = const <String>[
+        'deepseek-chat',
+        'deepseek-reasoner',
+        'deepseek-v3',
+      ];
+
+    await tester.pumpWidget(buildPage(store: store, ai: fake));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('ai_provider_edit_ai_demo')));
+    await tester.pumpAndSettle();
+    expect(fake.listCalls, greaterThanOrEqualTo(1));
+    expect(
+      find.byKey(const Key('ai_provider_fetch_models_button')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('ai_provider_model_dropdown')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('ai_provider_model_dropdown')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('deepseek-reasoner').last);
+    await tester.pumpAndSettle();
+
+    final modelField = tester.widget<TextField>(
+      find.byKey(const Key('ai_provider_model_input')),
+    );
+    expect(modelField.controller?.text, 'deepseek-reasoner');
+
+    await tester.ensureVisible(
+      find.byKey(const Key('ai_provider_save_button')),
+    );
+    await tester.tap(find.byKey(const Key('ai_provider_save_button')));
+    await tester.pumpAndSettle();
     expect(store.value.profiles.first.model, 'deepseek-reasoner');
   });
 
